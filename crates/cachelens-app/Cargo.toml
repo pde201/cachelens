@@ -1,0 +1,20 @@
+[package]
+name = "cachelens-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Pure Rust GPU-accelerated GPUI desktop debugger for CacheLens."
+
+[[bin]]
+name = "cachelens-app"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+cachelens-core = { path = "../cachelens-core" }
+clap = { version = "4", features = ["derive"] }
+gpui = { package = "gpui-ce", version = "0.3.0" }
+gpui_platform = { package = "gpui_ce_platform", version = "0.3.0", features = ["runtime_shaders"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync"] }
+uuid = { version = "1", features = ["v4"] }

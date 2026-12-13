@@ -1,0 +1,20 @@
+[package]
+name = "cachelens-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Local-first token, cost, and prompt-cache debugger for coding agents and LLM APIs."
+
+[[bin]]
+name = "cachelens"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+cachelens-core = { path = "../cachelens-core" }
+chrono = { version = "0.4", features = ["clock"] }
+clap = { version = "4", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal"] }
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }

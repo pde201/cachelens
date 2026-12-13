@@ -1,0 +1,46 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  core-cli:
+    name: Core & CLI (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Check formatting
+        run: cargo fmt --all --check
+      - name: Clippy (core + cli)
+        run: cargo clippy -p cachelens-core -p cachelens-cli --all-targets --no-deps -- -D warnings
+      - name: Test (core + cli)
+        run: cargo test -p cachelens-core -p cachelens-cli
+
+  macos-desktop:
+    name: Workspace & macOS Bundle
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Check formatting
+        run: cargo fmt --all --check
+      - name: Clippy (workspace)
+        run: cargo clippy --workspace --all-targets --no-deps -- -D warnings
+      - name: Test (workspace)
+        run: cargo test --workspace
+      - name: Verify built-in demo
+        run: cargo run -p cachelens-cli -- demo
+      - name: Build and verify macOS .app bundle
+        run: |
+          ./scripts/bundle-macos.sh
+          codesign --verify --deep --strict --verbose=2 dist/CacheLens.app

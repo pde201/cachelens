@@ -1,0 +1,11 @@
+/target
+/dist
+**/*.rs.bk
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.dmg
+.DS_Store
