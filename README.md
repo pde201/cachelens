@@ -29,18 +29,21 @@ brew install --cask pde201/tap/cachelens
 Or download the notarized `CacheLens-<version>-arm64.dmg` from [GitHub Releases](https://github.com/pde201/cachelens/releases).
 
 ### Linux & Omarchy on Mac (`x86_64` / `aarch64`, Wayland + X11)
-Download `cachelens-<version>-linux-<arch>.tar.gz` from [GitHub Releases](https://github.com/pde201/cachelens/releases) and install into `~/.local`:
+One-line SHA-256 verified install into `~/.local`:
 ```bash
-tar -xzf cachelens-0.2.0-linux-$(uname -m).tar.gz
-./cachelens-0.2.0-linux-$(uname -m)/install.sh
+curl -fsSL https://raw.githubusercontent.com/pde201/cachelens/main/scripts/install.sh | bash
 ```
-Or build & install natively on Arch Linux / Omarchy (`x86_64` or Apple Silicon `aarch64`):
+Or build & install natively via `pacman` on Arch Linux / Omarchy (`x86_64` or Apple Silicon `aarch64`):
 ```bash
-cd packaging/arch && makepkg -si
+curl -LO https://raw.githubusercontent.com/pde201/cachelens/main/packaging/arch/PKGBUILD && makepkg -si
 ```
 
 ### Windows (`x86_64`)
-Download `cachelens-0.2.0-windows-x86_64.zip` from [GitHub Releases](https://github.com/pde201/cachelens/releases), extract, and run `cachelens-app.exe` or `cachelens.exe`.
+```powershell
+scoop bucket add pde201 https://github.com/pde201/scoop-bucket
+scoop install cachelens
+```
+Or download `cachelens-0.2.0-windows-x86_64.zip` from [GitHub Releases](https://github.com/pde201/cachelens/releases), extract, and run `cachelens-app.exe` or `cachelens.exe`.
 
 ## 30-Second Quickstart (From Source)
 
