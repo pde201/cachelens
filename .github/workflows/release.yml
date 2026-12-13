@@ -119,6 +119,7 @@ jobs:
           cat release-assets/SHA256SUMS.txt
       - name: Upload assets to GitHub Release
         env:
+          GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
           TAG_INPUT: ${{ inputs.tag }}
         run: |

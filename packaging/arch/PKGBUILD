@@ -4,7 +4,7 @@
 #   makepkg -si
 
 pkgname=cachelens
-pkgver=0.1.0
+pkgver=0.2.0
 pkgrel=1
 pkgdesc='Local-first LLM HTTP/SSE proxy and prompt-cache debugger (pure Rust GPUI desktop app + CLI)'
 arch=('x86_64' 'aarch64')
@@ -20,41 +20,38 @@ depends=(
   'wayland'
 )
 makedepends=('cargo' 'pkgconf')
+source=("$pkgname-$pkgver.tar.gz::https://github.com/pde201/cachelens/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('780660b7c80c4174ee19c5307bfafeb84f9be2169ef8927990b97909626959a4')
 
-_repo_root() {
-  if [[ -f "$startdir/../../Cargo.toml" ]]; then
-    cd "$startdir/../.." && pwd
-  else
-    printf '%s\n' "$srcdir/cachelens-$pkgver"
-  fi
+prepare() {
+  cd "$srcdir/$pkgname-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc --print host-tuple 2>/dev/null || rustc -vV | sed -n 's/host: //p')"
 }
 
 build() {
-  local root
-  root="$(_repo_root)"
-  cd "$root"
-  export CARGO_TARGET_DIR="$srcdir/target"
-  cargo build --release --locked -p cachelens-app -p cachelens-cli
+  cd "$srcdir/$pkgname-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  cargo build --frozen --release -p cachelens-app -p cachelens-cli
 }
 
 check() {
-  local root
-  root="$(_repo_root)"
-  cd "$root"
-  export CARGO_TARGET_DIR="$srcdir/target"
-  cargo test --workspace --locked
+  cd "$srcdir/$pkgname-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  cargo test --frozen --workspace
 }
 
 package() {
-  local root
-  root="$(_repo_root)"
-  install -Dm755 "$srcdir/target/release/cachelens-app" "$pkgdir/usr/bin/cachelens-app"
-  install -Dm755 "$srcdir/target/release/cachelens" "$pkgdir/usr/bin/cachelens"
-  install -Dm644 "$root/assets/linux/dev.cachelens.app.desktop" \
+  cd "$srcdir/$pkgname-$pkgver"
+  install -Dm755 "target/release/cachelens-app" "$pkgdir/usr/bin/cachelens-app"
+  install -Dm755 "target/release/cachelens" "$pkgdir/usr/bin/cachelens"
+  install -Dm644 "assets/linux/dev.cachelens.app.desktop" \
     "$pkgdir/usr/share/applications/dev.cachelens.app.desktop"
-  install -Dm644 "$root/assets/icons/cachelens-256.png" \
+  install -Dm644 "assets/icons/cachelens-256.png" \
     "$pkgdir/usr/share/icons/hicolor/256x256/apps/dev.cachelens.app.png"
-  install -Dm644 "$root/assets/icons/cachelens-512.png" \
+  install -Dm644 "assets/icons/cachelens-512.png" \
     "$pkgdir/usr/share/icons/hicolor/512x512/apps/dev.cachelens.app.png"
-  install -Dm644 "$root/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 "LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }
