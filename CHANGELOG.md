@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.2.0 — 2026-12-13
+
+Cross-platform desktop release supporting **macOS**, **Linux (`x86_64` & `aarch64` / Omarchy)**, and **Windows (`x86_64` & `aarch64`)**.
+
+### Highlights
+- **Cross-Platform Pure Rust GPUI Desktop App:** Target-scoped `gpui_ce_platform` backends for macOS (`runtime_shaders`), Linux (`wayland` + `x11` + `dev.cachelens.app` `app_id`), and Windows.
+- **Native OS Polish:** Per-OS monospace font defaults (`Menlo`, `JetBrains Mono`, `Consolas`), `88px` vs `16px` header chrome inset, `Cmd` (macOS) vs `Ctrl` (Linux/Windows) keyboard shortcuts, PowerShell (`$env:KEY="http://..."`) vs POSIX clipboard snippets, and cross-platform home directory resolution (`HOME` / `USERPROFILE` / `HOMEDRIVE`+`HOMEPATH`).
+- **Startup Tab Flag:** Added `--tab <turns|diffs|whatif>` to `cachelens-app` alongside README desktop screenshots.
+- **Distribution & Packaging:** Added multi-platform `.github/workflows/release.yml`, Linux `.tar.gz` bundle + `.desktop` entry + PNG icons (`scripts/bundle-linux.sh`), Arch/Omarchy `PKGBUILD` + `.SRCINFO`, Windows portable `.zip` (`scripts/bundle-windows.ps1`), and Homebrew Cask tap (`pde201/homebrew-tap`).
+
 ## v0.1.0 — 2026-12-13
 
 Initial release of **CacheLens** (*Proxyman for LLMs*).

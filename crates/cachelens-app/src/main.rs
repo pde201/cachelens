@@ -8,7 +8,7 @@ use cachelens_core::{
     simulate_what_if, sync_antigravity_dir, CacheMissRecord, ProxyConfig, SessionSummary, Store,
     StoreFingerprint, TurnEvent, TurnRecord, UsageMetrics, WhatIfEstimate,
 };
-use clap::Parser;
+use clap::{Parser, ValueEnum};
 use gpui::{
     px, size, App, AppContext, Bounds, Context, FocusHandle, QuitMode, ScrollHandle,
     ScrollStrategy, TitlebarOptions, UniformListScrollHandle, WindowBounds, WindowOptions,
@@ -40,6 +40,9 @@ struct Args {
     /// Periodically import new turns from local Antigravity transcripts.
     #[arg(long, default_value_t = false)]
     watch_antigravity: bool,
+    /// Initial tab to display on startup.
+    #[arg(long, value_enum, default_value_t = ActiveTab::Overview)]
+    tab: ActiveTab,
 }
 
 #[derive(Debug, Clone)]
@@ -49,10 +52,13 @@ enum ProxyStatus {
     ExternalOnly(String),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 enum ActiveTab {
+    #[value(name = "turns")]
     Overview,
+    #[value(name = "diffs")]
     Diffs,
+    #[value(name = "whatif")]
     WhatIf,
 }
 
@@ -156,11 +162,13 @@ struct CacheLensApp {
 }
 
 impl CacheLensApp {
+    #[allow(clippy::too_many_arguments)]
     fn new(
         store: Store,
         bind_addr: String,
         redact_prompts: bool,
         watch_antigravity: bool,
+        initial_tab: ActiveTab,
         proxy_status: Arc<Mutex<ProxyStatus>>,
         proxy_generation: Arc<AtomicU64>,
         cx: &mut Context<Self>,
@@ -181,7 +189,7 @@ impl CacheLensApp {
             selected_turn_index: None,
             misses: Vec::new(),
             what_if: Vec::new(),
-            active_tab: ActiveTab::Overview,
+            active_tab: initial_tab,
             status_notice: None,
             focus: cx.focus_handle(),
             turn_scroll: UniformListScrollHandle::new(),
@@ -506,6 +514,7 @@ fn main() -> anyhow::Result<()> {
     let bind_for_ui = args.bind;
     let redact_prompts = args.redact_prompts;
     let watch_antigravity = args.watch_antigravity;
+    let initial_tab = args.tab;
     application()
         .with_quit_mode(QuitMode::LastWindowClosed)
         .run(move |cx: &mut App| {
@@ -535,6 +544,7 @@ fn main() -> anyhow::Result<()> {
                                     bind_for_ui,
                                     redact_prompts,
                                     watch_antigravity,
+                                    initial_tab,
                                     proxy_status,
                                     proxy_generation,
                                     cx,
@@ -570,5 +580,22 @@ fn window_titlebar_options() -> Option<TitlebarOptions> {
             appears_transparent: false,
             traffic_light_position: None,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cli_tab_flag_defaults_to_turns_and_parses_all_tabs() {
+        let default_args = Args::try_parse_from(["cachelens-app"]).unwrap();
+        assert_eq!(default_args.tab, ActiveTab::Overview);
+
+        let diffs_args = Args::try_parse_from(["cachelens-app", "--tab", "diffs"]).unwrap();
+        assert_eq!(diffs_args.tab, ActiveTab::Diffs);
+
+        let whatif_args = Args::try_parse_from(["cachelens-app", "--tab", "whatif"]).unwrap();
+        assert_eq!(whatif_args.tab, ActiveTab::WhatIf);
     }
 }

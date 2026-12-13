@@ -9,7 +9,40 @@ Zero cloud telemetry. Zero prompt uploads. Sub-millisecond proxy overhead.
 2. **Per-Turn Token & MCP Bloat Breakdown:** Ranks the largest tool schemas, system blocks, and tool-output dumps eating your context window.
 3. **Hard Dollar Kill-Switch & What-If Simulator:** Caps runaway agent loops (`--max-session-usd`, `--max-turns`) before the next API call fires, and simulates what your session would have cost on cheaper model tiers.
 
-## 30-Second Quickstart
+## Screenshots
+
+### Turns & Prompt Bloat Inspector
+![CacheLens Turns and Prompt Bloat Inspector](docs/screenshots/turns.png)
+
+### Cache-Miss Diffs
+![CacheLens Prompt-Cache Miss Diffs](docs/screenshots/diffs.png)
+
+### What-If Cost Simulator
+![CacheLens What-If Cost Simulator](docs/screenshots/whatif.png)
+
+## Install
+
+### macOS (Apple Silicon)
+```bash
+brew install --cask pde201/tap/cachelens
+```
+Or download the notarized `CacheLens-<version>-arm64.dmg` from [GitHub Releases](https://github.com/pde201/cachelens/releases).
+
+### Linux & Omarchy on Mac (`x86_64` / `aarch64`, Wayland + X11)
+Download `cachelens-<version>-linux-<arch>.tar.gz` from [GitHub Releases](https://github.com/pde201/cachelens/releases) and install into `~/.local`:
+```bash
+tar -xzf cachelens-0.2.0-linux-$(uname -m).tar.gz
+./cachelens-0.2.0-linux-$(uname -m)/install.sh
+```
+Or build & install natively on Arch Linux / Omarchy (`x86_64` or Apple Silicon `aarch64`):
+```bash
+cd packaging/arch && makepkg -si
+```
+
+### Windows (`x86_64`)
+Download `cachelens-0.2.0-windows-x86_64.zip` from [GitHub Releases](https://github.com/pde201/cachelens/releases), extract, and run `cachelens-app.exe` or `cachelens.exe`.
+
+## 30-Second Quickstart (From Source)
 
 ### 1. Launch the pure Rust GPUI Desktop App (auto-starts local proxy + seeds demo on first run)
 

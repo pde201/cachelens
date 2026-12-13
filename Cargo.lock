@@ -864,7 +864,7 @@ checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 
 [[package]]
 name = "cachelens-app"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "cachelens-core",
@@ -877,7 +877,7 @@ dependencies = [
 
 [[package]]
 name = "cachelens-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "cachelens-core",
@@ -890,7 +890,7 @@ dependencies = [
 
 [[package]]
 name = "cachelens-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "axum",
