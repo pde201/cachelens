@@ -18,7 +18,7 @@ pub use cache_diff::{
     analyze_prefix_diff, canonicalize_json, redact_secrets, redact_segments, CacheDiffReport,
     CacheMissCause, PrefixSegment, SegmentKind,
 };
-pub use config::{default_db_path, ProxyConfig};
+pub use config::{default_db_path, user_home_dir, ProxyConfig};
 pub use demo::seed_demo_session;
 pub use pricing::{
     calculate_cost_usd, lookup_pricing, lookup_pricing_status, simulate_what_if, CostBreakdown,

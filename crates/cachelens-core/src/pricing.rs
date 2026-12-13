@@ -292,9 +292,7 @@ fn external_pricing_entries() -> &'static [OwnedPricingEntry] {
             .filter(|s| !s.trim().is_empty())
             .map(PathBuf::from)
             .or_else(|| {
-                std::env::var("HOME")
-                    .ok()
-                    .map(|h| PathBuf::from(h).join(".cachelens").join("pricing.json"))
+                crate::config::user_home_dir().map(|h| h.join(".cachelens").join("pricing.json"))
             });
         let Some(path) = path else {
             return Vec::new();

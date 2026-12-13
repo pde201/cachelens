@@ -9,20 +9,91 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  core-cli:
-    name: Core & CLI (Linux)
+  linux-desktop-x64:
+    name: Workspace & Linux Bundle (x86_64)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+      - name: Install Linux GPUI dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            pkg-config \
+            libfontconfig1-dev \
+            libfreetype6-dev \
+            libwayland-dev \
+            libxkbcommon-dev \
+            libxkbcommon-x11-dev \
+            libxcb1-dev \
+            libxcb-render0-dev \
+            libxcb-shape0-dev \
+            libxcb-xfixes0-dev \
+            libx11-dev \
+            libvulkan-dev
       - name: Check formatting
         run: cargo fmt --all --check
-      - name: Clippy (core + cli)
-        run: cargo clippy -p cachelens-core -p cachelens-cli --all-targets --no-deps -- -D warnings
-      - name: Test (core + cli)
-        run: cargo test -p cachelens-core -p cachelens-cli
+      - name: Clippy (workspace)
+        run: cargo clippy --workspace --all-targets --no-deps -- -D warnings
+      - name: Test (workspace)
+        run: cargo test --workspace
+      - name: Verify built-in demo
+        run: cargo run -p cachelens-cli -- demo
+      - name: Build Linux bundle
+        run: ./scripts/bundle-linux.sh
+
+  linux-desktop-arm64:
+    name: Workspace & Linux Bundle (aarch64 / Omarchy)
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - name: Install Linux GPUI dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            pkg-config \
+            libfontconfig1-dev \
+            libfreetype6-dev \
+            libwayland-dev \
+            libxkbcommon-dev \
+            libxkbcommon-x11-dev \
+            libxcb1-dev \
+            libxcb-render0-dev \
+            libxcb-shape0-dev \
+            libxcb-xfixes0-dev \
+            libx11-dev \
+            libvulkan-dev
+      - name: Clippy (workspace)
+        run: cargo clippy --workspace --all-targets --no-deps -- -D warnings
+      - name: Test (workspace)
+        run: cargo test --workspace
+      - name: Verify built-in demo
+        run: cargo run -p cachelens-cli -- demo
+      - name: Build Linux ARM64 bundle
+        run: ./scripts/bundle-linux.sh
+
+  windows-desktop:
+    name: Workspace & Windows Bundle (x86_64)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - name: Clippy (workspace)
+        run: cargo clippy --workspace --all-targets --no-deps -- -D warnings
+      - name: Test (workspace)
+        run: cargo test --workspace
+      - name: Verify built-in demo
+        run: cargo run -p cachelens-cli -- demo
+      - name: Build Windows bundle
+        shell: pwsh
+        run: ./scripts/bundle-windows.ps1
 
   macos-desktop:
     name: Workspace & macOS Bundle

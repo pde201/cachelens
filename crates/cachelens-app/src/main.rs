@@ -10,7 +10,7 @@ use cachelens_core::{
 };
 use clap::Parser;
 use gpui::{
-    point, px, size, App, AppContext, Bounds, Context, FocusHandle, QuitMode, ScrollHandle,
+    px, size, App, AppContext, Bounds, Context, FocusHandle, QuitMode, ScrollHandle,
     ScrollStrategy, TitlebarOptions, UniformListScrollHandle, WindowBounds, WindowOptions,
 };
 use gpui_platform::application;
@@ -523,12 +523,9 @@ fn main() -> anyhow::Result<()> {
                         WindowOptions {
                             window_bounds: Some(WindowBounds::Windowed(bounds)),
                             window_min_size: Some(size(px(680.0), px(500.0))),
-                            app_owns_titlebar_drag: true,
-                            titlebar: Some(TitlebarOptions {
-                                title: Some("CacheLens".into()),
-                                appears_transparent: true,
-                                traffic_light_position: Some(point(px(14.0), px(16.0))),
-                            }),
+                            app_owns_titlebar_drag: cfg!(target_os = "macos"),
+                            app_id: Some("dev.cachelens.app".to_string()),
+                            titlebar: window_titlebar_options(),
                             ..Default::default()
                         },
                         move |window, cx| {
@@ -555,4 +552,23 @@ fn main() -> anyhow::Result<()> {
         });
 
     Ok(())
+}
+
+fn window_titlebar_options() -> Option<TitlebarOptions> {
+    #[cfg(target_os = "macos")]
+    {
+        Some(TitlebarOptions {
+            title: Some("CacheLens".into()),
+            appears_transparent: true,
+            traffic_light_position: Some(gpui::point(px(14.0), px(16.0))),
+        })
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Some(TitlebarOptions {
+            title: Some("CacheLens".into()),
+            appears_transparent: false,
+            traffic_light_position: None,
+        })
+    }
 }

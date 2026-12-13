@@ -42,7 +42,7 @@ struct TranscriptEntry {
     tool_calls: Vec<Value>,
 }
 
-/// Resolves the local Antigravity `brain` directory from env override or standard `$HOME` locations.
+/// Resolves the local Antigravity `brain` directory from env override or standard user home locations.
 pub fn default_antigravity_brain_dir() -> Option<PathBuf> {
     if let Ok(custom) = std::env::var("CACHELENS_ANTIGRAVITY_DIR") {
         let trimmed = custom.trim();
@@ -53,7 +53,7 @@ pub fn default_antigravity_brain_dir() -> Option<PathBuf> {
             }
         }
     }
-    let home = PathBuf::from(std::env::var("HOME").ok()?);
+    let home = crate::config::user_home_dir()?;
     for rel in [".gemini/antigravity-cli/brain", ".gemini/antigravity/brain"] {
         let candidate = home.join(rel);
         if candidate.is_dir() {

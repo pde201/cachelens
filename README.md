@@ -12,6 +12,8 @@ Zero cloud telemetry. Zero prompt uploads. Sub-millisecond proxy overhead.
 ## 30-Second Quickstart
 
 ### 1. Launch the pure Rust GPUI Desktop App (auto-starts local proxy + seeds demo on first run)
+
+**macOS (`aarch64` / `x86_64`):**
 ```bash
 # Recommended on macOS (proper CacheLens app name & Dock icon):
 ./scripts/bundle-macos.sh && open dist/CacheLens.app
@@ -23,11 +25,32 @@ Zero cloud telemetry. Zero prompt uploads. Sub-millisecond proxy overhead.
 cargo run -p cachelens-app
 ```
 
+**Linux (`x86_64` / `aarch64`, Wayland + X11):**
+```bash
+# Build portable tarball (.desktop + icons + binaries) or run directly:
+./scripts/bundle-linux.sh --release
+cargo run -p cachelens-app
+```
+
+**Omarchy on Mac (Arch Linux ARM64 + Hyprland Wayland, native Apple Silicon or VM):**
+```bash
+# Build & install native Arch package (desktop entry + Wayland app_id + CLI):
+cd packaging/arch && makepkg -si
+```
+*Note: Native Apple Silicon installs use Mesa/AGX Vulkan hardware acceleration; VM setups ("Try Omarchy") fall back to VirtIO-GPU/Venus or Mesa `lavapipe` software Vulkan.*
+
+**Windows (`x86_64` / `aarch64`):**
+```powershell
+# Build portable zip bundle or run directly:
+.\scripts\bundle-windows.ps1 -Release
+cargo run -p cachelens-app
+```
+
 Use **↑ / ↓** to select a turn and inspect its prompt composition. **Return** opens the
-selected prefix change and **Escape** returns to Turns. **← / →** (or **⌘1 / ⌘2 / ⌘3**)
-switches between Turns, Diffs and What-if. **Tab / Shift+Tab** cycles keyboard targets.
-Use **Connection settings** in the sidebar to copy a provider's base URL assignment, or
-**Delete session** to remove local trace data.
+selected prefix change and **Escape** returns to Turns. **← / →** (or **⌘1 / ⌘2 / ⌘3** on
+macOS, **Ctrl+1 / Ctrl+2 / Ctrl+3** on Linux/Windows) switches between Turns, Diffs and What-if.
+**Tab / Shift+Tab** cycles keyboard targets. Use **Connection settings** in the sidebar to copy a
+provider's base URL assignment, or **Delete session** to remove local trace data.
 
 The **Read %** column shows the share of prompt tokens served from cache. **Prefix**
 shows changes detected between requests. In the demo, turn 3 reads 4,500 cached tokens
@@ -47,14 +70,17 @@ cargo run -p cachelens-cli -- proxy --redact-prompts
 
 ### 4. Point your coding agent or SDK at CacheLens
 ```bash
-# Anthropic / Claude Code
+# macOS / Linux (POSIX shells)
 ANTHROPIC_BASE_URL=http://127.0.0.1:8787 claude
-
-# OpenAI / Codex CLI
 OPENAI_BASE_URL=http://127.0.0.1:8787/v1 codex
-
-# Google Gemini CLI / SDK
 GEMINI_API_BASE_URL=http://127.0.0.1:8787 gemini
+```
+
+```powershell
+# Windows (PowerShell)
+$env:ANTHROPIC_BASE_URL="http://127.0.0.1:8787"; claude
+$env:OPENAI_BASE_URL="http://127.0.0.1:8787/v1"; codex
+$env:GEMINI_API_BASE_URL="http://127.0.0.1:8787"; gemini
 ```
 
 ### 4b. Or import / watch local Antigravity sessions

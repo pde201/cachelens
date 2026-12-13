@@ -2,7 +2,7 @@ use super::{ActiveTab, CacheLensApp, FocusTarget, ProxyStatus};
 use cachelens_core::{lookup_pricing_status, CacheMissRecord, TurnRecord};
 use gpui::{
     div, prelude::*, px, relative, rgb, uniform_list, ClipboardItem, Context, Div, FontWeight,
-    KeyDownEvent, MouseButton, ScrollStrategy, Window, WindowControlArea,
+    KeyDownEvent, Modifiers, MouseButton, ScrollStrategy, Window, WindowControlArea,
 };
 
 const CANVAS: u32 = 0x111316;
@@ -45,9 +45,43 @@ fn title() -> Div {
         .line_height(px(20.))
         .font_weight(FontWeight::SEMIBOLD)
 }
+fn mono_font_family() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "Menlo"
+    } else if cfg!(target_os = "windows") {
+        "Consolas"
+    } else {
+        "JetBrains Mono"
+    }
+}
+
+fn header_left_inset() -> f32 {
+    if cfg!(target_os = "macos") {
+        88.
+    } else {
+        16.
+    }
+}
+
+fn primary_shortcut_modifier(modifiers: Modifiers) -> bool {
+    if cfg!(target_os = "macos") {
+        modifiers.platform && !modifiers.control && !modifiers.alt
+    } else {
+        modifiers.control && !modifiers.platform && !modifiers.alt
+    }
+}
+
+fn proxy_env_assignment(key: &str, bind_addr: &str, path: &str, windows_shell: bool) -> String {
+    if windows_shell {
+        format!("$env:{key}=\"http://{bind_addr}{path}\"")
+    } else {
+        format!("{key}=http://{bind_addr}{path}")
+    }
+}
+
 fn mono() -> Div {
     div()
-        .font_family("Menlo")
+        .font_family(mono_font_family())
         .text_size(px(12.))
         .line_height(px(18.))
         .font_weight(FontWeight::NORMAL)
@@ -226,10 +260,7 @@ impl CacheLensApp {
 
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let key = &event.keystroke;
-        if key.modifiers.alt || key.modifiers.control {
-            return;
-        }
-        if key.modifiers.platform {
+        if primary_shortcut_modifier(key.modifiers) {
             if key.modifiers.shift {
                 return;
             }
@@ -256,6 +287,9 @@ impl CacheLensApp {
                 }
                 _ => {}
             }
+            return;
+        }
+        if key.modifiers.alt || key.modifiers.control || key.modifiers.platform {
             return;
         }
         if key.key == "tab" {
@@ -371,7 +405,7 @@ impl CacheLensApp {
                     .w(px(width))
                     .flex_none()
                     .h_full()
-                    .pl(px(88.))
+                    .pl(px(header_left_inset()))
                     .bg(rgb(PANEL))
                     .border_r_1()
                     .border_color(rgb(RULE))
@@ -531,8 +565,12 @@ impl CacheLensApp {
                                     .into_iter()
                                     .map(
                                         |(name, key, path)| {
-                                            let value =
-                                                format!("{key}=http://{}{path}", self.bind_addr);
+                                            let value = proxy_env_assignment(
+                                                key,
+                                                &self.bind_addr,
+                                                path,
+                                                cfg!(target_os = "windows"),
+                                            );
                                             action(false)
                                                 .id(key)
                                                 .child(format!("Copy {name} config"))
@@ -1396,5 +1434,43 @@ mod tests {
         assert!(!collapsed_drawer.contains(&FocusTarget::TabTurns));
         assert!(!collapsed_drawer.contains(&FocusTarget::DeleteSession));
         assert!(collapsed_drawer.contains(&FocusTarget::LoadDemo));
+    }
+
+    #[test]
+    fn cross_platform_helpers_match_target_conventions() {
+        assert_eq!(
+            proxy_env_assignment("OPENAI_BASE_URL", "127.0.0.1:8787", "/v1", false),
+            "OPENAI_BASE_URL=http://127.0.0.1:8787/v1"
+        );
+        assert_eq!(
+            proxy_env_assignment("ANTHROPIC_BASE_URL", "127.0.0.1:8787", "", true),
+            "$env:ANTHROPIC_BASE_URL=\"http://127.0.0.1:8787\""
+        );
+
+        let platform_only = Modifiers {
+            platform: true,
+            ..Modifiers::default()
+        };
+        let control_only = Modifiers {
+            control: true,
+            ..Modifiers::default()
+        };
+        let alt_ctrl = Modifiers {
+            control: true,
+            alt: true,
+            ..Modifiers::default()
+        };
+
+        if cfg!(target_os = "macos") {
+            assert!(primary_shortcut_modifier(platform_only));
+            assert!(!primary_shortcut_modifier(control_only));
+            assert_eq!(mono_font_family(), "Menlo");
+            assert_eq!(header_left_inset(), 88.);
+        } else {
+            assert!(primary_shortcut_modifier(control_only));
+            assert!(!primary_shortcut_modifier(platform_only));
+            assert_eq!(header_left_inset(), 16.);
+        }
+        assert!(!primary_shortcut_modifier(alt_ctrl));
     }
 }

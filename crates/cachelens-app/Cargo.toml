@@ -15,6 +15,12 @@ anyhow = "1"
 cachelens-core = { path = "../cachelens-core" }
 clap = { version = "4", features = ["derive"] }
 gpui = { package = "gpui-ce", version = "0.3.0" }
-gpui_platform = { package = "gpui_ce_platform", version = "0.3.0", features = ["runtime_shaders"] }
+gpui_platform = { package = "gpui_ce_platform", version = "0.3.0" }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync"] }
 uuid = { version = "1", features = ["v4"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+gpui_platform = { package = "gpui_ce_platform", version = "0.3.0", features = ["runtime_shaders"] }
+
+[target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]
+gpui_platform = { package = "gpui_ce_platform", version = "0.3.0", features = ["wayland", "x11"] }

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Name=CacheLens
+GenericName=LLM Prompt-Cache Debugger
+Comment=Local-first LLM HTTP/SSE proxy and prompt-cache debugger
+Exec=cachelens-app
+Icon=dev.cachelens.app
+Terminal=false
+Type=Application
+Categories=Development;Utility;
+StartupNotify=true
+StartupWMClass=dev.cachelens.app
