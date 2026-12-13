@@ -95,6 +95,7 @@ impl Store {
     pub fn open(path: &Path) -> Result<Self> {
         if let Some(parent) = path.parent() {
             if !parent.as_os_str().is_empty() {
+                #[cfg(unix)]
                 let created_dir = !parent.exists();
                 std::fs::create_dir_all(parent)
                     .with_context(|| format!("failed to create directory {}", parent.display()))?;

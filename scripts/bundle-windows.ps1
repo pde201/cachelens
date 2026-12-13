@@ -31,7 +31,7 @@ if ($LASTEXITCODE -ne 0) {
 
 $BinDir = Join-Path $RootDir "target\$Profile"
 $AppBin = Join-Path $BinDir "cachelens-app.exe"
-$CliBin = Join-Path $BinDir "cachelens-cli.exe"
+$CliBin = Join-Path $BinDir "cachelens.exe"
 if (-not (Test-Path $AppBin) -or -not (Test-Path $CliBin)) {
     throw "Expected built binaries missing under $BinDir"
 }
@@ -45,7 +45,7 @@ if (Test-Path $StageDir) {
 New-Item -ItemType Directory -Force -Path $StageDir | Out-Null
 
 Copy-Item $AppBin (Join-Path $StageDir "cachelens-app.exe")
-Copy-Item $CliBin (Join-Path $StageDir "cachelens-cli.exe")
+Copy-Item $CliBin (Join-Path $StageDir "cachelens.exe")
 Copy-Item (Join-Path $RootDir "LICENSE") (Join-Path $StageDir "LICENSE")
 Copy-Item (Join-Path $RootDir "README.md") (Join-Path $StageDir "README.md")
 

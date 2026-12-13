@@ -32,7 +32,7 @@ echo "==> Building cachelens-app & cachelens-cli ($PROFILE, $ARCH)..."
 cargo build -p cachelens-app -p cachelens-cli ${CARGO_FLAGS[@]+"${CARGO_FLAGS[@]}"}
 
 APP_BIN="$ROOT_DIR/target/$PROFILE/cachelens-app"
-CLI_BIN="$ROOT_DIR/target/$PROFILE/cachelens-cli"
+CLI_BIN="$ROOT_DIR/target/$PROFILE/cachelens"
 if [[ ! -x "$APP_BIN" || ! -x "$CLI_BIN" ]]; then
   echo "Expected built binaries missing under $ROOT_DIR/target/$PROFILE" >&2
   exit 1
@@ -48,8 +48,8 @@ mkdir -p \
   "$STAGE_DIR/share/icons/hicolor/512x512/apps"
 
 cp "$APP_BIN" "$STAGE_DIR/bin/cachelens-app"
-cp "$CLI_BIN" "$STAGE_DIR/bin/cachelens-cli"
-chmod +x "$STAGE_DIR/bin/cachelens-app" "$STAGE_DIR/bin/cachelens-cli"
+cp "$CLI_BIN" "$STAGE_DIR/bin/cachelens"
+chmod +x "$STAGE_DIR/bin/cachelens-app" "$STAGE_DIR/bin/cachelens"
 
 cp "$ROOT_DIR/assets/linux/dev.cachelens.app.desktop" \
   "$STAGE_DIR/share/applications/dev.cachelens.app.desktop"
@@ -73,7 +73,7 @@ mkdir -p \
   "$PREFIX/share/icons/hicolor/512x512/apps"
 
 install -m 755 "$HERE/bin/cachelens-app" "$PREFIX/bin/cachelens-app"
-install -m 755 "$HERE/bin/cachelens-cli" "$PREFIX/bin/cachelens-cli"
+install -m 755 "$HERE/bin/cachelens" "$PREFIX/bin/cachelens"
 install -m 644 "$HERE/share/applications/dev.cachelens.app.desktop" \
   "$PREFIX/share/applications/dev.cachelens.app.desktop"
 install -m 644 "$HERE/share/icons/hicolor/256x256/apps/dev.cachelens.app.png" \
