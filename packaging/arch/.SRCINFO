@@ -1,6 +1,6 @@
 pkgbase = cachelens
 	pkgdesc = Local-first LLM HTTP/SSE proxy and prompt-cache debugger (pure Rust GPUI desktop app + CLI)
-	pkgver = 0.2.0
+	pkgver = 0.3.0
 	pkgrel = 1
 	url = https://github.com/pde201/cachelens
 	arch = x86_64
@@ -15,7 +15,7 @@ pkgbase = cachelens
 	depends = libxcb
 	depends = vulkan-icd-loader
 	depends = wayland
-	source = cachelens-0.2.0.tar.gz::https://github.com/pde201/cachelens/archive/refs/tags/v0.2.0.tar.gz
-	sha256sums = 780660b7c80c4174ee19c5307bfafeb84f9be2169ef8927990b97909626959a4
+	source = cachelens-0.3.0.tar.gz::https://github.com/pde201/cachelens/archive/refs/tags/v0.3.0.tar.gz
+	sha256sums = a14f4468bd484d0dafb4d457e73cbc31a3aa6c7b75375f5da8ef5dd9ac338cf6
 
 pkgname = cachelens

@@ -4,7 +4,7 @@
 #   makepkg -si
 
 pkgname=cachelens
-pkgver=0.2.0
+pkgver=0.3.0
 pkgrel=1
 pkgdesc='Local-first LLM HTTP/SSE proxy and prompt-cache debugger (pure Rust GPUI desktop app + CLI)'
 arch=('x86_64' 'aarch64')
@@ -21,7 +21,7 @@ depends=(
 )
 makedepends=('cargo' 'pkgconf')
 source=("$pkgname-$pkgver.tar.gz::https://github.com/pde201/cachelens/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('780660b7c80c4174ee19c5307bfafeb84f9be2169ef8927990b97909626959a4')
+sha256sums=('a14f4468bd484d0dafb4d457e73cbc31a3aa6c7b75375f5da8ef5dd9ac338cf6')
 
 prepare() {
   cd "$srcdir/$pkgname-$pkgver"
