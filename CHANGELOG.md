@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.3.0 — 2026-12-13
+
+Active cache stabilization, automated fix recommendations, cross-session SQL analytics, session export, and OpenRouter/custom upstream support.
+
+### Highlights
+- **Active Cache-Shield (`--sort-tools`):** Opt-in middleware across `cachelens proxy --sort-tools` and `cachelens-app --sort-tools` that deterministically sorts tool schemas (`Anthropic`, `OpenAI`/`OpenRouter` `function.name`, and `Gemini` `functionDeclarations`) before forwarding — keeping trailing Anthropic `cache_control` breakpoints intact on the final tool.
+- **Actionable Fix Advisor:** Ranked session recommendations with estimated dollar impact across `cachelens report`, `SessionExport` (`Markdown` & `JSON`), and a native **Recommended fixes** card in the desktop **Diffs** tab.
+- **Cross-Session Analytics (`cachelens stats`):** Fast SQL `GROUP BY` rollup across all local sessions by provider, model, cache-miss cause, and top sessions (`--json` + formatted tables).
+- **Session Export (`Markdown` & `JSON`):** Added `cachelens export [--format markdown|md|json] [-o <PATH>]` CLI command and desktop **Export report** sidebar drawer (`Copy Markdown`, `Copy JSON`, `Save` to `~/.cachelens/exports/`).
+- **OpenRouter & Custom Upstreams:** Added `/openrouter/v1` (`/api/v1`) and `/custom/...` routes, `--openrouter-upstream` / `--custom-upstream`, per-request `x-cachelens-upstream` header override (stripped upstream), OpenRouter `cache_write_tokens` tracking, and DeepSeek pricing.
+- **Linux & Omarchy Installer:** Added SHA-256 verified one-line `scripts/install.sh`.
+
 ## v0.2.0 — 2026-12-13
 
 Cross-platform desktop release supporting **macOS**, **Linux (`x86_64` & `aarch64` / Omarchy)**, and **Windows (`x86_64` & `aarch64`)**.

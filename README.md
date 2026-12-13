@@ -43,7 +43,7 @@ curl -LO https://raw.githubusercontent.com/pde201/cachelens/main/packaging/arch/
 scoop bucket add pde201 https://github.com/pde201/scoop-bucket
 scoop install cachelens
 ```
-Or download `cachelens-0.2.0-windows-x86_64.zip` from [GitHub Releases](https://github.com/pde201/cachelens/releases), extract, and run `cachelens-app.exe` or `cachelens.exe`.
+Or download `cachelens-<version>-windows-x86_64.zip` from [GitHub Releases](https://github.com/pde201/cachelens/releases), extract, and run `cachelens-app.exe` or `cachelens.exe`.
 
 ## 30-Second Quickstart (From Source)
 
@@ -101,8 +101,8 @@ cargo run -p cachelens-cli -- demo
 ### 3. Or run the headless CLI proxy
 ```bash
 cargo run -p cachelens-cli -- proxy --bind 127.0.0.1:8787 --max-session-usd 5.00
-# Redact raw prompt text/snippets on disk:
-cargo run -p cachelens-cli -- proxy --redact-prompts
+# Actively prevent MCP tool-reordering cache busts + redact prompts on disk:
+cargo run -p cachelens-cli -- proxy --sort-tools --redact-prompts
 ```
 
 ### 4. Point your coding agent or SDK at CacheLens
@@ -134,9 +134,10 @@ cargo run -p cachelens-cli -- import-antigravity
 cargo run -p cachelens-app -- --watch-antigravity
 ```
 
-### 5. Inspect & export recorded sessions via CLI
+### 5. Inspect, summarize & export recorded sessions via CLI
 ```bash
 cargo run -p cachelens-cli -- sessions
+cargo run -p cachelens-cli -- stats [--json]
 cargo run -p cachelens-cli -- report
 cargo run -p cachelens-cli -- diff
 cargo run -p cachelens-cli -- whatif

@@ -611,3 +611,120 @@ async fn proxy_routes_openrouter_custom_and_header_override_upstreams() {
     assert_eq!(custom_turns[0].provider, "custom");
     assert_eq!(custom_turns[0].usage.cache_read_tokens, 3000);
 }
+
+async fn mock_capture_tools_anthropic(
+    State(captured): State<Arc<std::sync::Mutex<Vec<Vec<String>>>>>,
+    Json(payload): Json<Value>,
+) -> Response<Body> {
+    let names: Vec<String> = payload["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(
+        payload["tools"].as_array().unwrap().last().unwrap()["cache_control"]["type"],
+        "ephemeral"
+    );
+    captured.lock().unwrap().push(names);
+    Response::builder()
+        .status(StatusCode::OK)
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({
+                "model": "claude-sonnet-4",
+                "usage": {
+                    "input_tokens": 100,
+                    "output_tokens": 50,
+                    "cache_read_input_tokens": 9000,
+                    "cache_creation_input_tokens": 0
+                }
+            })
+            .to_string(),
+        ))
+        .unwrap()
+}
+
+#[tokio::test]
+async fn proxy_sort_tools_prevents_mcp_reordering_cache_bust() {
+    let seen = Arc::new(std::sync::Mutex::new(Vec::<Vec<String>>::new()));
+    let upstream_app = Router::new()
+        .route("/v1/messages", post(mock_capture_tools_anthropic))
+        .with_state(Arc::clone(&seen));
+    let upstream_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let upstream_addr = upstream_listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(upstream_listener, upstream_app).await.unwrap();
+    });
+
+    let temp_db = NamedTempFile::new().unwrap();
+    let store = Store::open(temp_db.path()).unwrap();
+    let config = ProxyConfig {
+        anthropic_upstream: format!("http://{upstream_addr}"),
+        db_path: temp_db.path().to_path_buf(),
+        sort_tools: true,
+        ..ProxyConfig::default()
+    };
+    let proxy_state = ProxyState::new(config, store.clone(), None).unwrap();
+    let proxy_app = build_router(proxy_state);
+    let proxy_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let proxy_addr = proxy_listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(proxy_listener, proxy_app).await.unwrap();
+    });
+
+    let client = reqwest::Client::new();
+    let url = format!("http://{proxy_addr}/v1/messages");
+
+    // Turn 1 sends [tool_b, tool_a]; Turn 2 flips them to [tool_a, tool_b].
+    let r1 = client
+        .post(&url)
+        .header("x-cachelens-session", "sess-shield")
+        .json(&json!({
+            "model": "claude-sonnet-4",
+            "tools": [
+                {"name": "tool_b", "input_schema": {"type": "object"}},
+                {"name": "tool_a", "input_schema": {"type": "object"}, "cache_control": {"type": "ephemeral"}}
+            ],
+            "system": "Static system",
+            "messages": [{"role": "user", "content": "one"}]
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r1.status(), StatusCode::OK);
+
+    let r2 = client
+        .post(&url)
+        .header("x-cachelens-session", "sess-shield")
+        .json(&json!({
+            "model": "claude-sonnet-4",
+            "tools": [
+                {"name": "tool_a", "input_schema": {"type": "object"}},
+                {"name": "tool_b", "input_schema": {"type": "object"}, "cache_control": {"type": "ephemeral"}}
+            ],
+            "system": "Static system",
+            "messages": [
+                {"role": "user", "content": "one"},
+                {"role": "assistant", "content": "ok"},
+                {"role": "user", "content": "two"}
+            ]
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r2.status(), StatusCode::OK);
+
+    let recorded_orders = seen.lock().unwrap().clone();
+    assert_eq!(
+        recorded_orders,
+        vec![
+            vec!["tool_a".to_string(), "tool_b".to_string()],
+            vec!["tool_a".to_string(), "tool_b".to_string()],
+        ]
+    );
+    assert!(
+        store.get_session_misses("sess-shield").unwrap().is_empty(),
+        "sort_tools should prevent MCP reordering cache bust"
+    );
+}

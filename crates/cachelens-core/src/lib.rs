@@ -1,3 +1,4 @@
+pub mod advisor;
 pub mod antigravity;
 pub mod bloat;
 pub mod cache_diff;
@@ -7,8 +8,10 @@ pub mod export;
 pub mod pricing;
 pub mod provider;
 pub mod proxy;
+pub mod stats;
 pub mod store;
 
+pub use advisor::{generate_recommendations, Recommendation};
 pub use antigravity::{
     default_antigravity_brain_dir, import_antigravity_transcript, sync_antigravity_dir,
     AntigravityImportSummary,
@@ -29,10 +32,11 @@ pub use pricing::{
     ModelPricing, UsageMetrics, WhatIfEstimate,
 };
 pub use provider::{
-    detect_provider, parse_request, parse_response_usage, resolve_route, ParsedRequest, Provider,
-    SseUsageTap,
+    detect_provider, parse_request, parse_response_usage, resolve_route, sort_tools_in_request,
+    ParsedRequest, Provider, SseUsageTap,
 };
 pub use proxy::{build_router, run_proxy, run_proxy_with_ready, ProxyState, TurnEvent};
+pub use stats::{GlobalStats, MissCauseStats, ModelStats, ProviderStats};
 pub use store::{
     BudgetEventRecord, CacheMissRecord, SessionSummary, Store, StoreFingerprint, TurnRecord,
 };

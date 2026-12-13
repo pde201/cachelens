@@ -18,8 +18,8 @@ use crate::cache_diff::CacheDiffReport;
 use crate::config::ProxyConfig;
 use crate::pricing::{calculate_cost_usd, CostBreakdown, UsageMetrics};
 use crate::provider::{
-    parse_request_with_path, parse_response_usage, resolve_route, ParsedRequest, Provider,
-    SseUsageTap,
+    parse_request_with_path, parse_response_usage, resolve_route, sort_tools_in_request,
+    ParsedRequest, Provider, SseUsageTap,
 };
 use crate::store::Store;
 
@@ -191,8 +191,8 @@ async fn handle_proxy(State(state): State<Arc<ProxyState>>, req: Request<Body>) 
         }
     }
 
-    // 2. Read request body (up to 32 MB) and parse prompt prefix segments.
-    let body_bytes = match axum::body::to_bytes(body, 32 * 1024 * 1024).await {
+    // 2. Read request body (up to 32 MB), optionally stabilize tool ordering, and parse prefix segments.
+    let mut body_bytes = match axum::body::to_bytes(body, 32 * 1024 * 1024).await {
         Ok(b) => b,
         Err(err) => {
             return json_error_response(
@@ -202,6 +202,12 @@ async fn handle_proxy(State(state): State<Arc<ProxyState>>, req: Request<Body>) 
             );
         }
     };
+
+    if method == Method::POST && state.config.sort_tools {
+        if let Some(stabilized) = sort_tools_in_request(&body_bytes) {
+            body_bytes = Bytes::from(stabilized);
+        }
+    }
 
     let parsed_req: Option<ParsedRequest> = if method == Method::POST {
         parse_request_with_path(provider, &forwarded_path, &body_bytes)

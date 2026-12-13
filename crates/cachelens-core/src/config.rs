@@ -14,6 +14,7 @@ pub struct ProxyConfig {
     pub max_session_turns: Option<u32>,
     pub session_id: Option<String>,
     pub redact_prompts: bool,
+    pub sort_tools: bool,
 }
 
 impl Default for ProxyConfig {
@@ -30,6 +31,7 @@ impl Default for ProxyConfig {
             max_session_turns: None,
             session_id: None,
             redact_prompts: false,
+            sort_tools: false,
         }
     }
 }

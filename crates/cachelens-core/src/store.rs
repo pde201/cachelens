@@ -15,6 +15,7 @@ use crate::cache_diff::{
 };
 use crate::pricing::{CostBreakdown, UsageMetrics};
 use crate::provider::Provider;
+use crate::stats::{GlobalStats, MissCauseStats, ModelStats, ProviderStats};
 
 /// Summary row for a recorded proxy session.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -878,6 +879,205 @@ impl Store {
         }
         Ok(out)
     }
+
+    /// Aggregates spend, cache savings, and miss causes across all recorded sessions.
+    pub fn global_stats(&self, top_limit: usize) -> Result<GlobalStats> {
+        let conn = self.lock_conn()?;
+
+        let (total_sessions_i64, total_wasted_usd): (i64, f64) = conn.query_row(
+            "SELECT COUNT(*), COALESCE(SUM(total_wasted_usd), 0.0) FROM sessions",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+
+        let (total_turns_i64, total_cost_usd, total_saved_usd, total_read_i64, total_prompt_i64): (
+            i64,
+            f64,
+            f64,
+            i64,
+            i64,
+        ) = conn.query_row(
+            "SELECT COUNT(*),
+                    COALESCE(SUM(total_cost_usd), 0.0),
+                    COALESCE(SUM(cache_savings_usd), 0.0),
+                    COALESCE(SUM(cache_read_tokens), 0),
+                    COALESCE(SUM(input_tokens + cache_read_tokens + cache_write_tokens), 0)
+             FROM turns",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        )?;
+
+        let overall_cache_read_ratio = if total_prompt_i64 > 0 {
+            total_read_i64 as f64 / total_prompt_i64 as f64
+        } else {
+            0.0
+        };
+
+        // Aggregate session counts & miss waste per provider first, then overlay turn stats.
+        let mut prov_map: std::collections::BTreeMap<String, ProviderStats> =
+            std::collections::BTreeMap::new();
+        {
+            let mut stmt = conn.prepare(
+                "SELECT provider, COUNT(*), COALESCE(SUM(total_wasted_usd), 0.0)
+                 FROM sessions
+                 GROUP BY provider",
+            )?;
+            let rows = stmt.query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, i64>(1)? as usize,
+                    r.get::<_, f64>(2)?,
+                ))
+            })?;
+            for row in rows {
+                let (provider, sessions, wasted_usd) = row?;
+                prov_map.insert(
+                    provider.clone(),
+                    ProviderStats {
+                        provider,
+                        sessions,
+                        wasted_usd,
+                        ..Default::default()
+                    },
+                );
+            }
+        }
+        {
+            let mut stmt = conn.prepare(
+                "SELECT provider,
+                        COUNT(*),
+                        COALESCE(SUM(total_cost_usd), 0.0),
+                        COALESCE(SUM(cache_savings_usd), 0.0),
+                        COALESCE(SUM(cache_read_tokens), 0),
+                        COALESCE(SUM(input_tokens + cache_read_tokens + cache_write_tokens), 0)
+                 FROM turns
+                 GROUP BY provider",
+            )?;
+            let rows = stmt.query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, i64>(1)? as u64,
+                    r.get::<_, f64>(2)?,
+                    r.get::<_, f64>(3)?,
+                    r.get::<_, i64>(4)?,
+                    r.get::<_, i64>(5)?,
+                ))
+            })?;
+            for row in rows {
+                let (provider, turns, total_cost_usd, cache_saved_usd, read_tok, prompt_tok) = row?;
+                let ratio = if prompt_tok > 0 {
+                    read_tok as f64 / prompt_tok as f64
+                } else {
+                    0.0
+                };
+                let entry = prov_map
+                    .entry(provider.clone())
+                    .or_insert_with(|| ProviderStats {
+                        provider,
+                        ..Default::default()
+                    });
+                entry.turns = turns;
+                entry.total_cost_usd = total_cost_usd;
+                entry.cache_saved_usd = cache_saved_usd;
+                entry.cache_read_ratio = ratio;
+            }
+        }
+        let mut by_provider: Vec<ProviderStats> = prov_map.into_values().collect();
+        by_provider.sort_by(|a, b| b.total_cost_usd.total_cmp(&a.total_cost_usd));
+
+        let mut by_model = Vec::new();
+        {
+            let mut stmt = conn.prepare(
+                "SELECT model,
+                        COUNT(*),
+                        COALESCE(SUM(total_cost_usd), 0.0),
+                        COALESCE(SUM(cache_savings_usd), 0.0),
+                        COALESCE(SUM(cache_read_tokens), 0),
+                        COALESCE(SUM(input_tokens + cache_read_tokens + cache_write_tokens), 0)
+                 FROM turns
+                 GROUP BY model
+                 ORDER BY SUM(total_cost_usd) DESC",
+            )?;
+            let rows = stmt.query_map([], |r| {
+                let read_tok: i64 = r.get(4)?;
+                let prompt_tok: i64 = r.get(5)?;
+                Ok(ModelStats {
+                    model: r.get(0)?,
+                    turns: r.get::<_, i64>(1)? as u64,
+                    total_cost_usd: r.get(2)?,
+                    cache_saved_usd: r.get(3)?,
+                    cache_read_ratio: if prompt_tok > 0 {
+                        read_tok as f64 / prompt_tok as f64
+                    } else {
+                        0.0
+                    },
+                })
+            })?;
+            for row in rows {
+                by_model.push(row?);
+            }
+        }
+
+        let mut by_miss_cause = Vec::new();
+        {
+            let mut stmt = conn.prepare(
+                "SELECT cause_kind,
+                        COUNT(*),
+                        COALESCE(SUM(wasted_tokens), 0),
+                        COALESCE(SUM(wasted_usd), 0.0)
+                 FROM cache_misses
+                 GROUP BY cause_kind
+                 ORDER BY SUM(wasted_usd) DESC",
+            )?;
+            let rows = stmt.query_map([], |r| {
+                Ok(MissCauseStats {
+                    cause_kind: r.get(0)?,
+                    occurrences: r.get::<_, i64>(1)? as u64,
+                    wasted_tokens: r.get::<_, i64>(2)? as u64,
+                    wasted_usd: r.get(3)?,
+                })
+            })?;
+            for row in rows {
+                by_miss_cause.push(row?);
+            }
+        }
+
+        let mut top_sessions = Vec::new();
+        {
+            let mut stmt = conn.prepare(
+                "SELECT id, created_at, provider, total_turns, total_cost_usd, total_wasted_usd
+                 FROM sessions
+                 ORDER BY total_cost_usd DESC, created_at DESC
+                 LIMIT ?1",
+            )?;
+            let rows = stmt.query_map(params![top_limit.max(1) as i64], |r| {
+                Ok(SessionSummary {
+                    id: r.get(0)?,
+                    created_at: r.get(1)?,
+                    provider: r.get(2)?,
+                    total_turns: r.get(3)?,
+                    total_cost_usd: r.get(4)?,
+                    total_wasted_usd: r.get(5)?,
+                })
+            })?;
+            for row in rows {
+                top_sessions.push(row?);
+            }
+        }
+
+        Ok(GlobalStats {
+            total_sessions: total_sessions_i64 as usize,
+            total_turns: total_turns_i64 as u64,
+            total_cost_usd,
+            total_saved_usd,
+            total_wasted_usd,
+            overall_cache_read_ratio,
+            by_provider,
+            by_model,
+            by_miss_cause,
+            top_sessions,
+        })
+    }
 }
 
 #[cfg(test)]
@@ -1048,5 +1248,58 @@ mod tests {
         store.ensure_session("sess-fp", Provider::OpenAi).unwrap();
         let fp1 = store.fingerprint().unwrap();
         assert_ne!(fp0, fp1);
+    }
+
+    #[test]
+    fn global_stats_rolls_up_empty_and_multi_provider_sessions() {
+        let store = Store::open_in_memory().unwrap();
+        let empty = store.global_stats(5).unwrap();
+        assert_eq!(empty.total_sessions, 0);
+        assert_eq!(empty.total_turns, 0);
+        assert_eq!(empty.total_cost_usd, 0.0);
+
+        crate::demo::seed_demo_session(&store, "s-anthropic").unwrap();
+        let seg = vec![PrefixSegment::new(
+            0,
+            SegmentKind::System,
+            "system[0]".into(),
+            "hello".into(),
+            false,
+        )];
+        store
+            .record_turn_atomic(
+                "t-openai-1",
+                "s-openai",
+                Provider::OpenAi,
+                "gpt-4.1",
+                "/v1/chat/completions",
+                200,
+                &UsageMetrics {
+                    input_tokens: 1000,
+                    output_tokens: 200,
+                    cache_read_tokens: 9000,
+                    cache_write_tokens: 0,
+                },
+                &CostBreakdown {
+                    total_usd: 0.25,
+                    cache_savings_usd: 0.15,
+                    cache_hit_ratio: 0.9,
+                    ..Default::default()
+                },
+                &BloatBreakdown::default(),
+                &seg,
+                false,
+            )
+            .unwrap();
+
+        let stats = store.global_stats(5).unwrap();
+        assert_eq!(stats.total_sessions, 2);
+        assert_eq!(stats.total_turns, 5);
+        assert!((stats.total_cost_usd - 4.2415).abs() < 1e-4);
+        assert_eq!(stats.by_provider.len(), 2);
+        assert_eq!(stats.by_provider[0].provider, "anthropic");
+        assert_eq!(stats.by_model[0].model, "claude-opus-4-20250514");
+        assert_eq!(stats.by_miss_cause.len(), 2);
+        assert_eq!(stats.top_sessions[0].id, "s-anthropic");
     }
 }

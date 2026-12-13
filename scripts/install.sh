@@ -2,7 +2,7 @@
 set -euo pipefail
 
 REPO="pde201/cachelens"
-FALLBACK_TAG="v0.2.0"
+FALLBACK_TAG="v0.3.0"
 
 OS="$(uname -s)"
 if [[ "$OS" != "Linux" ]]; then

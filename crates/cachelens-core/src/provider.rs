@@ -112,6 +112,102 @@ pub fn resolve_route(path_and_query: &str) -> (Provider, String) {
     (detect_provider(path), path_and_query.to_string())
 }
 
+fn tool_sort_key(tool: &Value) -> String {
+    tool.get("name")
+        .and_then(Value::as_str)
+        .or_else(|| {
+            tool.get("function")
+                .and_then(|f| f.get("name"))
+                .and_then(Value::as_str)
+        })
+        .map(ToOwned::to_owned)
+        .unwrap_or_else(|| canonicalize_json(tool))
+}
+
+fn gemini_decl_sort_key(decl: &Value) -> String {
+    decl.get("name")
+        .and_then(Value::as_str)
+        .map(ToOwned::to_owned)
+        .unwrap_or_else(|| canonicalize_json(decl))
+}
+
+/// Deterministically sorts request `tools` (and Gemini `functionDeclarations`) by name so
+/// nondeterministic MCP server tool enumeration does not invalidate downstream prompt caches.
+///
+/// If an Anthropic request places `cache_control` only on the last tool, that breakpoint is
+/// kept on the new last tool after sorting. Returns `None` when no reordering is needed.
+pub fn sort_tools_in_request(body: &[u8]) -> Option<Vec<u8>> {
+    let mut json: Value = serde_json::from_slice(body).ok()?;
+    let tools = json.get_mut("tools")?.as_array_mut()?;
+    let mut changed = false;
+
+    let mut has_gemini_decls = false;
+    for entry in tools.iter_mut() {
+        if let Some(decls) = entry
+            .get_mut("functionDeclarations")
+            .and_then(Value::as_array_mut)
+        {
+            has_gemini_decls = true;
+            if decls.len() > 1 {
+                let keys: Vec<String> = decls.iter().map(gemini_decl_sort_key).collect();
+                if !keys.windows(2).all(|w| w[0] <= w[1]) {
+                    decls.sort_by_key(gemini_decl_sort_key);
+                    changed = true;
+                }
+            }
+        }
+    }
+
+    if tools.len() > 1 && !has_gemini_decls {
+        let last = tools.len() - 1;
+        let only_last_cached = tools[..last]
+            .iter()
+            .all(|t| t.get("cache_control").is_none())
+            && tools[last].get("cache_control").is_some();
+
+        let keys: Vec<String> = if only_last_cached {
+            tools
+                .iter()
+                .enumerate()
+                .map(|(i, t)| {
+                    if i == last {
+                        let mut stripped = t.clone();
+                        if let Some(obj) = stripped.as_object_mut() {
+                            obj.remove("cache_control");
+                        }
+                        tool_sort_key(&stripped)
+                    } else {
+                        tool_sort_key(t)
+                    }
+                })
+                .collect()
+        } else {
+            tools.iter().map(tool_sort_key).collect()
+        };
+
+        if !keys.windows(2).all(|w| w[0] <= w[1]) {
+            let trailing_cache_control = if only_last_cached {
+                tools[last]
+                    .as_object_mut()
+                    .and_then(|obj| obj.remove("cache_control"))
+            } else {
+                None
+            };
+
+            tools.sort_by_key(tool_sort_key);
+
+            if let Some(cc) = trailing_cache_control {
+                if let Some(obj) = tools[last].as_object_mut() {
+                    obj.insert("cache_control".to_string(), cc);
+                }
+            }
+            changed = true;
+        }
+    }
+
+    changed.then(|| serde_json::to_vec(&json).ok()).flatten()
+}
+
 /// Extracts the Gemini model ID from paths like `/v1beta/models/gemini-2.5-pro:streamGenerateContent`.
 pub fn extract_gemini_model(path: &str) -> Option<String> {
     let idx = path.find("/models/")?;
@@ -980,5 +1076,64 @@ mod tests {
         assert_eq!(usage.cache_read_tokens, 6000);
         assert_eq!(usage.cache_write_tokens, 4000);
         assert_eq!(usage.output_tokens, 300);
+    }
+
+    #[test]
+    fn sort_tools_stabilizes_anthropic_tools_and_preserves_trailing_cache_control() {
+        let req = serde_json::json!({
+            "model": "claude-sonnet-4",
+            "tools": [
+                {"name": "mcp_postgres_query", "description": "b"},
+                {"name": "mcp_github_search", "description": "a", "cache_control": {"type": "ephemeral"}}
+            ],
+            "messages": [{"role": "user", "content": "hi"}]
+        });
+        let sorted_bytes =
+            sort_tools_in_request(&serde_json::to_vec(&req).unwrap()).expect("should reorder");
+        let parsed: Value = serde_json::from_slice(&sorted_bytes).unwrap();
+        let tools = parsed["tools"].as_array().unwrap();
+        assert_eq!(tools[0]["name"], "mcp_github_search");
+        assert!(tools[0].get("cache_control").is_none());
+        assert_eq!(tools[1]["name"], "mcp_postgres_query");
+        assert_eq!(tools[1]["cache_control"]["type"], "ephemeral");
+
+        // Running again on already-sorted tools returns None.
+        assert!(sort_tools_in_request(&sorted_bytes).is_none());
+    }
+
+    #[test]
+    fn sort_tools_supports_openai_and_gemini_declarations() {
+        let openai_req = serde_json::json!({
+            "model": "gpt-4.1",
+            "tools": [
+                {"type": "function", "function": {"name": "z_tool"}},
+                {"type": "function", "function": {"name": "a_tool"}}
+            ]
+        });
+        let openai_sorted =
+            sort_tools_in_request(&serde_json::to_vec(&openai_req).unwrap()).unwrap();
+        let openai_val: Value = serde_json::from_slice(&openai_sorted).unwrap();
+        assert_eq!(openai_val["tools"][0]["function"]["name"], "a_tool");
+        assert_eq!(openai_val["tools"][1]["function"]["name"], "z_tool");
+
+        let gemini_req = serde_json::json!({
+            "tools": [{
+                "functionDeclarations": [
+                    {"name": "write_file"},
+                    {"name": "read_file"}
+                ]
+            }]
+        });
+        let gemini_sorted =
+            sort_tools_in_request(&serde_json::to_vec(&gemini_req).unwrap()).unwrap();
+        let gemini_val: Value = serde_json::from_slice(&gemini_sorted).unwrap();
+        assert_eq!(
+            gemini_val["tools"][0]["functionDeclarations"][0]["name"],
+            "read_file"
+        );
+        assert_eq!(
+            gemini_val["tools"][0]["functionDeclarations"][1]["name"],
+            "write_file"
+        );
     }
 }

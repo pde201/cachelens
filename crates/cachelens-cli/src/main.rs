@@ -3,8 +3,8 @@ use std::path::PathBuf;
 use anyhow::{bail, Result};
 use cachelens_core::{
     default_antigravity_brain_dir, default_db_path, export_session_json, export_session_markdown,
-    import_antigravity_transcript, run_proxy, seed_demo_session, simulate_what_if,
-    sync_antigravity_dir, ProxyConfig, Store, TurnEvent, UsageMetrics,
+    generate_recommendations, import_antigravity_transcript, run_proxy, seed_demo_session,
+    simulate_what_if, sync_antigravity_dir, ProxyConfig, Store, TurnEvent, UsageMetrics,
 };
 use clap::{Parser, Subcommand, ValueEnum};
 use tokio::sync::broadcast;
@@ -54,6 +54,9 @@ enum Commands {
         /// Strip raw prompt text and diff snippets before persisting to SQLite.
         #[arg(long, default_value_t = false)]
         redact_prompts: bool,
+        /// Deterministically sort tool schemas before forwarding to prevent MCP cache busts.
+        #[arg(long, default_value_t = false)]
+        sort_tools: bool,
     },
     /// Run a self-contained 4-turn Claude Code + MCP simulation (no API key needed).
     Demo,
@@ -117,6 +120,17 @@ enum Commands {
         #[arg(long)]
         db: Option<PathBuf>,
     },
+    /// Aggregate token spend, cache savings, and top miss causes across all recorded sessions.
+    Stats {
+        /// Output machine-readable JSON instead of formatted tables.
+        #[arg(long, default_value_t = false)]
+        json: bool,
+        /// Maximum number of top models and sessions to display.
+        #[arg(long, default_value_t = 10)]
+        top: usize,
+        #[arg(long)]
+        db: Option<PathBuf>,
+    },
 }
 
 #[tokio::main]
@@ -142,6 +156,7 @@ async fn main() -> Result<()> {
             max_turns,
             session,
             redact_prompts,
+            sort_tools,
         } => {
             let db_path = db.unwrap_or_else(default_db_path);
             let config = ProxyConfig {
@@ -156,6 +171,7 @@ async fn main() -> Result<()> {
                 max_session_turns: max_turns,
                 session_id: session,
                 redact_prompts,
+                sort_tools,
             };
 
             print_proxy_banner(&config);
@@ -270,6 +286,10 @@ async fn main() -> Result<()> {
                 );
             }
         }
+        Commands::Stats { json, top, db } => {
+            let store = Store::open(&db.unwrap_or_else(default_db_path))?;
+            print_stats(&store, top, json)?;
+        }
     }
 
     Ok(())
@@ -299,6 +319,9 @@ fn print_proxy_banner(config: &ProxyConfig) {
     }
     if let Some(turns) = config.max_session_turns {
         println!("  Turn Cap   : {turns} max turns");
+    }
+    if config.sort_tools {
+        println!("  CacheShield: --sort-tools enabled (deterministic tool ordering)");
     }
     println!();
     println!("  Point your coding agent or SDK here:");
@@ -466,6 +489,127 @@ fn print_report(store: &Store, session_id: &str) -> Result<()> {
         }
     }
 
+    let recs = generate_recommendations(&turns, &misses);
+    if !recs.is_empty() {
+        println!("\nActionable Fixes:");
+        for (idx, rec) in recs.iter().enumerate() {
+            if rec.estimated_savings_usd > 0.0 {
+                println!(
+                    "  {}. {} (save ~${:.4}) — {}",
+                    idx + 1,
+                    rec.title,
+                    rec.estimated_savings_usd,
+                    rec.detail
+                );
+            } else {
+                println!("  {}. {} — {}", idx + 1, rec.title, rec.detail);
+            }
+        }
+    }
+
+    Ok(())
+}
+
+fn print_stats(store: &Store, top: usize, json: bool) -> Result<()> {
+    let stats = store.global_stats(top)?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&stats)?);
+        return Ok(());
+    }
+    if stats.total_sessions == 0 {
+        println!("No sessions recorded yet.");
+        return Ok(());
+    }
+
+    println!("==================================================================");
+    println!("  CacheLens Cross-Session Analytics");
+    println!("==================================================================");
+    println!(
+        "Sessions: {} | Turns: {} | Total Spend: ${:.4} | Saved: ${:.4} | Wasted: ${:.4} | Read Hit: {:.1}%",
+        stats.total_sessions,
+        stats.total_turns,
+        stats.total_cost_usd,
+        stats.total_saved_usd,
+        stats.total_wasted_usd,
+        stats.overall_cache_read_ratio * 100.0
+    );
+
+    if !stats.by_provider.is_empty() {
+        println!("\nBy Provider:");
+        println!(
+            "{:<14} {:>8} {:>8} {:>11} {:>11} {:>11} {:>8}",
+            "PROVIDER", "SESSIONS", "TURNS", "SPEND", "SAVED", "WASTED", "HIT %"
+        );
+        println!("{}", "-".repeat(76));
+        for p in &stats.by_provider {
+            println!(
+                "{:<14} {:>8} {:>8} ${:>10.4} ${:>10.4} ${:>10.4} {:>7.1}%",
+                truncate(&p.provider, 14),
+                p.sessions,
+                p.turns,
+                p.total_cost_usd,
+                p.cache_saved_usd,
+                p.wasted_usd,
+                p.cache_read_ratio * 100.0
+            );
+        }
+    }
+
+    if !stats.by_model.is_empty() {
+        println!("\nTop Models:");
+        println!(
+            "{:<30} {:>8} {:>12} {:>12} {:>8}",
+            "MODEL", "TURNS", "SPEND", "SAVED", "HIT %"
+        );
+        println!("{}", "-".repeat(74));
+        for m in stats.by_model.iter().take(top.max(1)) {
+            println!(
+                "{:<30} {:>8} ${:>11.4} ${:>11.4} {:>7.1}%",
+                truncate(&m.model, 30),
+                m.turns,
+                m.total_cost_usd,
+                m.cache_saved_usd,
+                m.cache_read_ratio * 100.0
+            );
+        }
+    }
+
+    if !stats.by_miss_cause.is_empty() {
+        println!("\nTop Cache-Miss Causes:");
+        println!(
+            "{:<26} {:>8} {:>14} {:>12}",
+            "CAUSE", "COUNT", "WASTED TOK", "WASTED USD"
+        );
+        println!("{}", "-".repeat(64));
+        for c in &stats.by_miss_cause {
+            println!(
+                "{:<26} {:>8} {:>14} ${:>11.4}",
+                truncate(&c.cause_kind, 26),
+                c.occurrences,
+                c.wasted_tokens,
+                c.wasted_usd
+            );
+        }
+    }
+
+    if !stats.top_sessions.is_empty() {
+        println!("\nHighest-Spend Sessions:");
+        println!(
+            "{:<18} {:<12} {:>6} {:>12} {:>12}",
+            "SESSION ID", "PROVIDER", "TURNS", "SPEND", "WASTED"
+        );
+        println!("{}", "-".repeat(64));
+        for s in &stats.top_sessions {
+            println!(
+                "{:<18} {:<12} {:>6} ${:>11.4} ${:>11.4}",
+                truncate(&s.id, 18),
+                truncate(&s.provider, 12),
+                s.total_turns,
+                s.total_cost_usd,
+                s.total_wasted_usd
+            );
+        }
+    }
     Ok(())
 }
 

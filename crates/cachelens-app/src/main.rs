@@ -5,9 +5,9 @@ use std::time::Duration;
 
 use cachelens_core::{
     default_antigravity_brain_dir, default_db_path, export_session_json, export_session_markdown,
-    run_proxy_with_ready, seed_demo_session, simulate_what_if, sync_antigravity_dir, user_home_dir,
-    CacheMissRecord, ProxyConfig, SessionSummary, Store, StoreFingerprint, TurnEvent, TurnRecord,
-    UsageMetrics, WhatIfEstimate,
+    generate_recommendations, run_proxy_with_ready, seed_demo_session, simulate_what_if,
+    sync_antigravity_dir, user_home_dir, CacheMissRecord, ProxyConfig, Recommendation,
+    SessionSummary, Store, StoreFingerprint, TurnEvent, TurnRecord, UsageMetrics, WhatIfEstimate,
 };
 use clap::{Parser, ValueEnum};
 use gpui::{
@@ -38,6 +38,9 @@ struct Args {
     /// Strip raw prompt text and diff snippets before persisting to SQLite.
     #[arg(long, default_value_t = false)]
     redact_prompts: bool,
+    /// Deterministically sort tool schemas before forwarding to prevent MCP cache busts.
+    #[arg(long, default_value_t = false)]
+    sort_tools: bool,
     /// Periodically import new turns from local Antigravity transcripts.
     #[arg(long, default_value_t = false)]
     watch_antigravity: bool,
@@ -89,6 +92,7 @@ struct SnapshotData {
     turns: Vec<TurnRecord>,
     misses: Vec<CacheMissRecord>,
     what_if: Vec<WhatIfEstimate>,
+    recommendations: Vec<Recommendation>,
 }
 
 fn compute_what_if(turns: &[TurnRecord]) -> Vec<WhatIfEstimate> {
@@ -124,13 +128,14 @@ fn load_snapshot(
         .map(ToOwned::to_owned)
         .or_else(|| sessions.first().map(|s| s.id.clone()));
 
-    let (turns, misses, what_if) = if let Some(ref sid) = selected_session_id {
+    let (turns, misses, what_if, recommendations) = if let Some(ref sid) = selected_session_id {
         let turns = store.get_session_turns(sid)?;
         let misses = store.get_session_misses(sid)?;
         let what_if = compute_what_if(&turns);
-        (turns, misses, what_if)
+        let recommendations = generate_recommendations(&turns, &misses);
+        (turns, misses, what_if, recommendations)
     } else {
-        (Vec::new(), Vec::new(), Vec::new())
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new())
     };
 
     Ok(SnapshotData {
@@ -140,6 +145,7 @@ fn load_snapshot(
         turns,
         misses,
         what_if,
+        recommendations,
     })
 }
 
@@ -159,6 +165,7 @@ struct CacheLensApp {
     selected_turn_index: Option<u32>,
     misses: Vec<CacheMissRecord>,
     what_if: Vec<WhatIfEstimate>,
+    recommendations: Vec<Recommendation>,
     active_tab: ActiveTab,
     status_notice: Option<String>,
     focus: FocusHandle,
@@ -201,6 +208,7 @@ impl CacheLensApp {
             selected_turn_index: None,
             misses: Vec::new(),
             what_if: Vec::new(),
+            recommendations: Vec::new(),
             active_tab: initial_tab,
             status_notice: None,
             focus: cx.focus_handle(),
@@ -318,6 +326,7 @@ impl CacheLensApp {
         self.turns = snapshot.turns;
         self.misses = snapshot.misses;
         self.what_if = snapshot.what_if;
+        self.recommendations = snapshot.recommendations;
 
         if session_changed
             || !self
@@ -563,6 +572,7 @@ fn main() -> anyhow::Result<()> {
             db_path: db_path.clone(),
             max_session_usd: args.max_session_usd,
             redact_prompts: args.redact_prompts,
+            sort_tools: args.sort_tools,
             ..ProxyConfig::default()
         };
 

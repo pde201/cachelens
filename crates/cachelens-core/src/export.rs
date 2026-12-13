@@ -3,6 +3,7 @@ use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use std::fmt::Write as _;
 
+use crate::advisor::{generate_recommendations, Recommendation};
 use crate::pricing::{simulate_what_if, UsageMetrics, WhatIfEstimate};
 use crate::store::{BudgetEventRecord, CacheMissRecord, SessionSummary, Store, TurnRecord};
 
@@ -32,6 +33,7 @@ pub struct SessionExport {
     pub exported_at: String,
     pub session: SessionSummary,
     pub totals: ExportTotals,
+    pub recommendations: Vec<Recommendation>,
     pub turns: Vec<TurnRecord>,
     pub misses: Vec<CacheMissRecord>,
     pub budget_events: Vec<BudgetEventRecord>,
@@ -70,6 +72,7 @@ pub fn build_session_export(store: &Store, session_id: &str) -> Result<SessionEx
 
     let mut what_if = simulate_what_if(total_cost_usd, &usage, &WHAT_IF_MODELS);
     what_if.sort_by(|a, b| a.estimated_usd.total_cmp(&b.estimated_usd));
+    let recommendations = generate_recommendations(&turns, &misses);
 
     Ok(SessionExport {
         schema_version: 1,
@@ -83,6 +86,7 @@ pub fn build_session_export(store: &Store, session_id: &str) -> Result<SessionEx
             cache_read_ratio,
             usage,
         },
+        recommendations,
         turns,
         misses,
         budget_events,
@@ -232,6 +236,21 @@ pub fn export_session_markdown(store: &Store, session_id: &str) -> Result<String
         );
     }
 
+    if !export.recommendations.is_empty() {
+        let _ = writeln!(out, "\n## Actionable Recommendations\n");
+        for rec in &export.recommendations {
+            if rec.estimated_savings_usd > 0.0 {
+                let _ = writeln!(
+                    out,
+                    "- **{}** *(est. impact ≈${:.4})* — {}",
+                    rec.title, rec.estimated_savings_usd, rec.detail
+                );
+            } else {
+                let _ = writeln!(out, "- **{}** — {}", rec.title, rec.detail);
+            }
+        }
+    }
+
     if !export.budget_events.is_empty() {
         let _ = writeln!(out, "\n## Budget Kill-Switch Events\n");
         for evt in &export.budget_events {
@@ -266,6 +285,9 @@ mod tests {
         assert!((parsed.totals.estimated_miss_usd - 0.4146).abs() < 1e-4);
         assert!((parsed.totals.cache_read_ratio * 100.0 - 19.5).abs() < 0.1);
 
+        assert!(!parsed.recommendations.is_empty());
+        assert_eq!(parsed.recommendations[0].id, "sort_tools");
+
         let md = export_session_markdown(&store, "demo-export").unwrap();
         assert!(md.contains("# CacheLens Session Report: `demo-export`"));
         assert!(md.contains("$3.9915"));
@@ -276,6 +298,8 @@ mod tests {
         assert!(md.contains("- mcp_github_search"));
         assert!(md.contains("+ mcp_postgres_query"));
         assert!(md.contains("Save $3.9540"));
+        assert!(md.contains("## Actionable Recommendations"));
+        assert!(md.contains("--sort-tools"));
     }
 
     #[test]

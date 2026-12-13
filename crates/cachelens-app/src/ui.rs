@@ -1058,6 +1058,63 @@ impl CacheLensApp {
             .track_scroll(&self.diff_scroll)
             .p(px(20.))
             .gap(px(12.))
+            .when(!self.recommendations.is_empty(), |el| {
+                el.child(
+                    column()
+                        .flex_none()
+                        .bg(rgb(PANEL))
+                        .rounded(px(8.))
+                        .p(px(12.))
+                        .gap(px(8.))
+                        .child(
+                            row()
+                                .justify_between()
+                                .child(title().child("Recommended fixes"))
+                                .child(
+                                    label().text_color(rgb(MUTED)).child(format!(
+                                        "{} suggestions",
+                                        self.recommendations.len()
+                                    )),
+                                ),
+                        )
+                        .children(self.recommendations.iter().map(|rec| {
+                            row()
+                                .flex_none()
+                                .border_t_1()
+                                .border_color(rgb(RULE))
+                                .pt(px(8.))
+                                .gap(px(12.))
+                                .items_start()
+                                .child(
+                                    column()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .gap(px(2.))
+                                        .child(
+                                            div()
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(rgb(INK))
+                                                .whitespace_normal()
+                                                .child(rec.title.clone()),
+                                        )
+                                        .child(
+                                            label()
+                                                .min_w_0()
+                                                .whitespace_normal()
+                                                .child(rec.detail.clone()),
+                                        ),
+                                )
+                                .when(rec.estimated_savings_usd > 0.0, |el| {
+                                    el.child(
+                                        mono().flex_none().text_color(rgb(HIT)).child(format!(
+                                            "Save ≈${:.4}",
+                                            rec.estimated_savings_usd
+                                        )),
+                                    )
+                                })
+                        })),
+                )
+            })
             .when(self.misses.is_empty(), |el| {
                 el.child(label().child("No prefix changes detected."))
             })
