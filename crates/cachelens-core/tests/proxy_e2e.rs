@@ -475,3 +475,139 @@ async fn proxy_handles_gemini_stream_and_catches_prefix_bust() {
     assert_eq!(misses.len(), 1);
     assert_eq!(misses[0].cause_kind, "system_block_changed");
 }
+
+async fn mock_openrouter_handler(headers: HeaderMap, Json(_): Json<Value>) -> Response<Body> {
+    assert!(headers.get("x-cachelens-upstream").is_none());
+    Response::builder()
+        .status(StatusCode::OK)
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({
+                "model": "anthropic/claude-sonnet-4:nitro",
+                "usage": {
+                    "prompt_tokens": 10000,
+                    "completion_tokens": 250,
+                    "prompt_tokens_details": {
+                        "cached_tokens": 7000,
+                        "cache_write_tokens": 2000
+                    }
+                }
+            })
+            .to_string(),
+        ))
+        .unwrap()
+}
+
+async fn mock_custom_handler(headers: HeaderMap, Json(_): Json<Value>) -> Response<Body> {
+    assert!(headers.get("x-cachelens-upstream").is_none());
+    Response::builder()
+        .status(StatusCode::OK)
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({
+                "model": "deepseek/deepseek-chat",
+                "usage": {
+                    "prompt_tokens": 4000,
+                    "completion_tokens": 120,
+                    "prompt_tokens_details": {"cached_tokens": 3000}
+                }
+            })
+            .to_string(),
+        ))
+        .unwrap()
+}
+
+#[tokio::test]
+async fn proxy_routes_openrouter_custom_and_header_override_upstreams() {
+    let or_app = Router::new().route("/api/v1/chat/completions", post(mock_openrouter_handler));
+    let or_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let or_addr = or_listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(or_listener, or_app).await.unwrap();
+    });
+
+    let custom_app = Router::new().route("/v1/chat/completions", post(mock_custom_handler));
+    let custom_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let custom_addr = custom_listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(custom_listener, custom_app).await.unwrap();
+    });
+
+    let temp_db = NamedTempFile::new().unwrap();
+    let store = Store::open(temp_db.path()).unwrap();
+    let config = ProxyConfig {
+        openrouter_upstream: format!("http://{or_addr}"),
+        custom_upstream: None,
+        db_path: temp_db.path().to_path_buf(),
+        ..ProxyConfig::default()
+    };
+
+    let proxy_state = ProxyState::new(config, store.clone(), None).unwrap();
+    let proxy_app = build_router(proxy_state);
+    let proxy_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let proxy_addr = proxy_listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(proxy_listener, proxy_app).await.unwrap();
+    });
+
+    let client = reqwest::Client::new();
+
+    // 1. OpenRouter route rewrites `/openrouter/v1/...` -> `/api/v1/...` and catches cache bust on turn 2.
+    let or_url = format!("http://{proxy_addr}/openrouter/v1/chat/completions");
+    let r1 = client
+        .post(&or_url)
+        .header("x-cachelens-session", "sess-or")
+        .json(&json!({
+            "model": "anthropic/claude-sonnet-4:nitro",
+            "messages": [{"role": "system", "content": "Time: 10:00Z"}, {"role": "user", "content": "hi"}]
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r1.status(), StatusCode::OK);
+
+    let r2 = client
+        .post(&or_url)
+        .header("x-cachelens-session", "sess-or")
+        .json(&json!({
+            "model": "anthropic/claude-sonnet-4:nitro",
+            "messages": [{"role": "system", "content": "Time: 10:05Z"}, {"role": "user", "content": "hi"}]
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r2.status(), StatusCode::OK);
+
+    let or_turns = store.get_session_turns("sess-or").unwrap();
+    assert_eq!(or_turns.len(), 2);
+    assert_eq!(or_turns[0].provider, "openrouter");
+    assert_eq!(or_turns[0].usage.cache_read_tokens, 7000);
+    assert_eq!(or_turns[0].usage.cache_write_tokens, 2000);
+    assert_eq!(or_turns[0].usage.input_tokens, 1000);
+    assert_eq!(store.get_session_misses("sess-or").unwrap().len(), 1);
+
+    // 2. `/custom/...` without `--custom-upstream` or `x-cachelens-upstream` returns 400.
+    let custom_url = format!("http://{proxy_addr}/custom/v1/chat/completions");
+    let missing = client
+        .post(&custom_url)
+        .json(&json!({"model": "deepseek/deepseek-chat", "messages": [{"role": "user", "content": "hi"}]}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(missing.status(), StatusCode::BAD_REQUEST);
+
+    // 3. Per-request `x-cachelens-upstream` routes `/custom/v1/...` cleanly and is stripped upstream.
+    let override_res = client
+        .post(&custom_url)
+        .header("x-cachelens-session", "sess-custom")
+        .header("x-cachelens-upstream", format!("http://{custom_addr}"))
+        .json(&json!({"model": "deepseek/deepseek-chat", "messages": [{"role": "user", "content": "hi"}]}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(override_res.status(), StatusCode::OK);
+    let custom_turns = store.get_session_turns("sess-custom").unwrap();
+    assert_eq!(custom_turns.len(), 1);
+    assert_eq!(custom_turns[0].provider, "custom");
+    assert_eq!(custom_turns[0].usage.cache_read_tokens, 3000);
+}

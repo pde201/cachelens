@@ -18,7 +18,7 @@ use crate::cache_diff::CacheDiffReport;
 use crate::config::ProxyConfig;
 use crate::pricing::{calculate_cost_usd, CostBreakdown, UsageMetrics};
 use crate::provider::{
-    detect_provider, parse_request_with_path, parse_response_usage, ParsedRequest, Provider,
+    parse_request_with_path, parse_response_usage, resolve_route, ParsedRequest, Provider,
     SseUsageTap,
 };
 use crate::store::Store;
@@ -118,7 +118,12 @@ async fn handle_proxy(State(state): State<Arc<ProxyState>>, req: Request<Body>) 
     let method = parts.method;
     let uri = parts.uri;
     let path_and_query = uri.path_and_query().map(|pq| pq.as_str()).unwrap_or("/");
-    let path = uri.path().to_string();
+    let (provider, forwarded_path_and_query) = resolve_route(path_and_query);
+    let forwarded_path = forwarded_path_and_query
+        .split('?')
+        .next()
+        .unwrap_or("/")
+        .to_string();
 
     let session_id = parts
         .headers
@@ -127,8 +132,6 @@ async fn handle_proxy(State(state): State<Arc<ProxyState>>, req: Request<Body>) 
         .filter(|s| !s.trim().is_empty())
         .map(|s| s.to_string())
         .unwrap_or_else(|| state.default_session_id.clone());
-
-    let provider = detect_provider(&path);
 
     // 1. Pre-flight budget / turn kill-switch before touching upstream.
     if method == Method::POST && provider != Provider::Unknown {
@@ -201,32 +204,61 @@ async fn handle_proxy(State(state): State<Arc<ProxyState>>, req: Request<Body>) 
     };
 
     let parsed_req: Option<ParsedRequest> = if method == Method::POST {
-        parse_request_with_path(provider, &path, &body_bytes)
+        parse_request_with_path(provider, &forwarded_path, &body_bytes)
     } else {
         None
     };
 
     // 3. Build upstream URL & forward request.
-    let upstream_base = match provider {
-        Provider::Anthropic | Provider::Antigravity => {
-            state.config.anthropic_upstream.trim_end_matches('/')
+    let explicit_upstream = parts
+        .headers
+        .get("x-cachelens-upstream")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    let upstream_base: &str = if let Some(override_url) = explicit_upstream {
+        if !(override_url.starts_with("http://") || override_url.starts_with("https://")) {
+            return json_error_response(
+                StatusCode::BAD_REQUEST,
+                "cachelens_invalid_upstream",
+                "x-cachelens-upstream must start with http:// or https://",
+            );
         }
-        Provider::OpenAi => state.config.openai_upstream.trim_end_matches('/'),
-        Provider::Gemini => state.config.gemini_upstream.trim_end_matches('/'),
-        Provider::Unknown => {
-            if parts.headers.contains_key("x-goog-api-key") {
-                state.config.gemini_upstream.trim_end_matches('/')
-            } else if parts.headers.contains_key("authorization")
-                && !parts.headers.contains_key("x-api-key")
-                && !parts.headers.contains_key("anthropic-version")
-            {
-                state.config.openai_upstream.trim_end_matches('/')
-            } else {
+        override_url.trim_end_matches('/')
+    } else {
+        match provider {
+            Provider::Anthropic | Provider::Antigravity => {
                 state.config.anthropic_upstream.trim_end_matches('/')
+            }
+            Provider::OpenAi => state.config.openai_upstream.trim_end_matches('/'),
+            Provider::Gemini => state.config.gemini_upstream.trim_end_matches('/'),
+            Provider::OpenRouter => state.config.openrouter_upstream.trim_end_matches('/'),
+            Provider::Custom => match state.config.custom_upstream.as_deref() {
+                Some(url) if !url.trim().is_empty() => url.trim_end_matches('/'),
+                _ => {
+                    return json_error_response(
+                        StatusCode::BAD_REQUEST,
+                        "cachelens_missing_custom_upstream",
+                        "Custom route requires --custom-upstream <URL> or x-cachelens-upstream header",
+                    );
+                }
+            },
+            Provider::Unknown => {
+                if parts.headers.contains_key("x-goog-api-key") {
+                    state.config.gemini_upstream.trim_end_matches('/')
+                } else if parts.headers.contains_key("authorization")
+                    && !parts.headers.contains_key("x-api-key")
+                    && !parts.headers.contains_key("anthropic-version")
+                {
+                    state.config.openai_upstream.trim_end_matches('/')
+                } else {
+                    state.config.anthropic_upstream.trim_end_matches('/')
+                }
             }
         }
     };
-    let target_url = format!("{upstream_base}{path_and_query}");
+    let target_url = format!("{upstream_base}{forwarded_path_and_query}");
 
     let reqwest_method = match reqwest::Method::from_bytes(method.as_str().as_bytes()) {
         Ok(m) => m,
@@ -294,7 +326,7 @@ async fn handle_proxy(State(state): State<Arc<ProxyState>>, req: Request<Body>) 
     if is_sse {
         let state_clone = Arc::clone(&state);
         let session_clone = session_id.clone();
-        let path_clone = path.clone();
+        let path_clone = forwarded_path.clone();
         let mut upstream_stream = upstream_resp.bytes_stream();
         let mut tap = SseUsageTap::new(provider);
         let status_u16 = status.as_u16();
@@ -360,7 +392,7 @@ async fn handle_proxy(State(state): State<Arc<ProxyState>>, req: Request<Body>) 
                     &session_id,
                     provider,
                     &final_model,
-                    &path,
+                    &forwarded_path,
                     status.as_u16(),
                     usage,
                     parsed,

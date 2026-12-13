@@ -121,6 +121,7 @@ fn visible_focus_targets(
         targets.push(FocusTarget::SyncAntigravity);
         targets.push(FocusTarget::LoadDemo);
         if has_session {
+            targets.push(FocusTarget::ExportReport);
             targets.push(FocusTarget::DeleteSession);
         }
     }
@@ -309,6 +310,7 @@ impl CacheLensApp {
         match key.key.as_str() {
             "escape" if self.confirm_delete => self.confirm_delete = false,
             "escape" if self.keyboard_focus.is_some() => self.keyboard_focus = None,
+            "escape" if self.show_export => self.show_export = false,
             "escape" if self.show_connection => self.show_connection = false,
             "escape" if self.show_sessions => self.show_sessions = false,
             "escape" => self.active_tab = ActiveTab::Overview,
@@ -372,12 +374,20 @@ impl CacheLensApp {
             }
             FocusTarget::ConnectionSettings => {
                 self.show_connection = !self.show_connection;
+                self.show_export = false;
                 self.confirm_delete = false;
                 self.status_notice = None;
                 cx.notify();
             }
             FocusTarget::SyncAntigravity => self.sync_antigravity(cx),
             FocusTarget::LoadDemo => self.load_demo_session(cx),
+            FocusTarget::ExportReport => {
+                self.show_export = !self.show_export;
+                self.show_connection = false;
+                self.confirm_delete = false;
+                self.status_notice = None;
+                cx.notify();
+            }
             FocusTarget::DeleteSession => {
                 if self.confirm_delete {
                     self.delete_selected_session(cx);
@@ -544,12 +554,14 @@ impl CacheLensApp {
                             .on_click(cx.listener(|app, _, _, cx| {
                                 app.keyboard_focus = None;
                                 app.confirm_delete = false;
+                                app.show_export = false;
                                 app.show_connection = !app.show_connection;
                                 app.status_notice = None;
                                 cx.notify()
                             })),
                     )
                     .when(self.show_connection, |el| {
+                        let custom_url = self.custom_upstream.clone();
                         el.child(
                             column()
                                 .bg(rgb(SURFACE))
@@ -561,6 +573,7 @@ impl CacheLensApp {
                                         ("Anthropic", "ANTHROPIC_BASE_URL", ""),
                                         ("OpenAI", "OPENAI_BASE_URL", "/v1"),
                                         ("Gemini", "GEMINI_API_BASE_URL", ""),
+                                        ("OpenRouter", "OPENAI_BASE_URL", "/openrouter/v1"),
                                     ]
                                     .into_iter()
                                     .map(
@@ -572,7 +585,7 @@ impl CacheLensApp {
                                                 cfg!(target_os = "windows"),
                                             );
                                             action(false)
-                                                .id(key)
+                                                .id(name)
                                                 .child(format!("Copy {name} config"))
                                                 .on_click(cx.listener(move |app, _, _, cx| {
                                                     cx.write_to_clipboard(
@@ -584,7 +597,35 @@ impl CacheLensApp {
                                                 }))
                                         },
                                     ),
-                                ),
+                                )
+                                .when_some(custom_url, |el, url| {
+                                    let value = proxy_env_assignment(
+                                        "OPENAI_BASE_URL",
+                                        &self.bind_addr,
+                                        "/custom/v1",
+                                        cfg!(target_os = "windows"),
+                                    );
+                                    el.child(
+                                        action(false)
+                                            .id("Custom")
+                                            .child("Copy Custom config")
+                                            .on_click(cx.listener(move |app, _, _, cx| {
+                                                cx.write_to_clipboard(ClipboardItem::new_string(
+                                                    value.clone(),
+                                                ));
+                                                app.status_notice =
+                                                    Some("Custom config copied".into());
+                                                cx.notify()
+                                            })),
+                                    )
+                                    .child(
+                                        label()
+                                            .px(px(8.))
+                                            .text_color(rgb(MUTED))
+                                            .truncate()
+                                            .child(format!("→ {url}")),
+                                    )
+                                }),
                         )
                     })
                     .child(
@@ -605,6 +646,65 @@ impl CacheLensApp {
                                 app.load_demo_session(cx)
                             })),
                     )
+                    .when(self.selected_session_id.is_some(), |el| {
+                        el.child(
+                            action(self.keyboard_focus == Some(FocusTarget::ExportReport))
+                                .id("export-report")
+                                .child(if self.show_export {
+                                    "Hide export"
+                                } else {
+                                    "Export report"
+                                })
+                                .on_click(cx.listener(|app, _, _, cx| {
+                                    app.keyboard_focus = None;
+                                    app.confirm_delete = false;
+                                    app.show_connection = false;
+                                    app.show_export = !app.show_export;
+                                    app.status_notice = None;
+                                    cx.notify()
+                                })),
+                        )
+                        .when(self.show_export, |el| {
+                            el.child(
+                                column()
+                                    .bg(rgb(SURFACE))
+                                    .rounded(px(6.))
+                                    .p(px(4.))
+                                    .child(
+                                        action(false)
+                                            .id("export-copy-md")
+                                            .child("Copy Markdown")
+                                            .on_click(cx.listener(|app, _, _, cx| {
+                                                app.copy_export_report(false, cx)
+                                            })),
+                                    )
+                                    .child(
+                                        action(false)
+                                            .id("export-copy-json")
+                                            .child("Copy JSON")
+                                            .on_click(cx.listener(|app, _, _, cx| {
+                                                app.copy_export_report(true, cx)
+                                            })),
+                                    )
+                                    .child(
+                                        action(false)
+                                            .id("export-save-md")
+                                            .child("Save Markdown file")
+                                            .on_click(cx.listener(|app, _, _, cx| {
+                                                app.save_export_report(false, cx)
+                                            })),
+                                    )
+                                    .child(
+                                        action(false)
+                                            .id("export-save-json")
+                                            .child("Save JSON file")
+                                            .on_click(cx.listener(|app, _, _, cx| {
+                                                app.save_export_report(true, cx)
+                                            })),
+                                    ),
+                            )
+                        })
+                    })
                     .when(self.selected_session_id.is_some(), |el| {
                         let focused = self.keyboard_focus == Some(FocusTarget::DeleteSession);
                         let confirming = self.confirm_delete;
@@ -1419,6 +1519,7 @@ mod tests {
     fn keyboard_focus_cycles_visible_targets_and_skips_hidden_controls() {
         let wide = visible_focus_targets(false, false, true);
         assert!(!wide.contains(&FocusTarget::SessionsToggle));
+        assert!(wide.contains(&FocusTarget::ExportReport));
         assert!(wide.contains(&FocusTarget::DeleteSession));
         assert_eq!(step_focus(None, &wide, false), Some(FocusTarget::TabTurns));
         assert_eq!(
@@ -1432,6 +1533,7 @@ mod tests {
 
         let collapsed_drawer = visible_focus_targets(true, true, false);
         assert!(!collapsed_drawer.contains(&FocusTarget::TabTurns));
+        assert!(!collapsed_drawer.contains(&FocusTarget::ExportReport));
         assert!(!collapsed_drawer.contains(&FocusTarget::DeleteSession));
         assert!(collapsed_drawer.contains(&FocusTarget::LoadDemo));
     }

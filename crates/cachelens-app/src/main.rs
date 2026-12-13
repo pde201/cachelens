@@ -4,13 +4,14 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use cachelens_core::{
-    default_antigravity_brain_dir, default_db_path, run_proxy_with_ready, seed_demo_session,
-    simulate_what_if, sync_antigravity_dir, CacheMissRecord, ProxyConfig, SessionSummary, Store,
-    StoreFingerprint, TurnEvent, TurnRecord, UsageMetrics, WhatIfEstimate,
+    default_antigravity_brain_dir, default_db_path, export_session_json, export_session_markdown,
+    run_proxy_with_ready, seed_demo_session, simulate_what_if, sync_antigravity_dir, user_home_dir,
+    CacheMissRecord, ProxyConfig, SessionSummary, Store, StoreFingerprint, TurnEvent, TurnRecord,
+    UsageMetrics, WhatIfEstimate,
 };
 use clap::{Parser, ValueEnum};
 use gpui::{
-    px, size, App, AppContext, Bounds, Context, FocusHandle, QuitMode, ScrollHandle,
+    px, size, App, AppContext, Bounds, ClipboardItem, Context, FocusHandle, QuitMode, ScrollHandle,
     ScrollStrategy, TitlebarOptions, UniformListScrollHandle, WindowBounds, WindowOptions,
 };
 use gpui_platform::application;
@@ -40,6 +41,12 @@ struct Args {
     /// Periodically import new turns from local Antigravity transcripts.
     #[arg(long, default_value_t = false)]
     watch_antigravity: bool,
+    /// Custom OpenRouter upstream base URL.
+    #[arg(long, default_value = "https://openrouter.ai")]
+    openrouter_upstream: String,
+    /// Custom OpenAI-compatible or Anthropic-compatible upstream base URL (for `/custom/...` routes).
+    #[arg(long)]
+    custom_upstream: Option<String>,
     /// Initial tab to display on startup.
     #[arg(long, value_enum, default_value_t = ActiveTab::Overview)]
     tab: ActiveTab,
@@ -71,6 +78,7 @@ enum FocusTarget {
     ConnectionSettings,
     SyncAntigravity,
     LoadDemo,
+    ExportReport,
     DeleteSession,
 }
 
@@ -138,6 +146,7 @@ fn load_snapshot(
 struct CacheLensApp {
     store: Store,
     bind_addr: String,
+    custom_upstream: Option<String>,
     redact_prompts: bool,
     proxy_status: Arc<Mutex<ProxyStatus>>,
     proxy_generation: Arc<AtomicU64>,
@@ -156,6 +165,7 @@ struct CacheLensApp {
     turn_scroll: UniformListScrollHandle,
     diff_scroll: ScrollHandle,
     show_connection: bool,
+    show_export: bool,
     show_sessions: bool,
     confirm_delete: bool,
     keyboard_focus: Option<FocusTarget>,
@@ -166,6 +176,7 @@ impl CacheLensApp {
     fn new(
         store: Store,
         bind_addr: String,
+        custom_upstream: Option<String>,
         redact_prompts: bool,
         watch_antigravity: bool,
         initial_tab: ActiveTab,
@@ -177,6 +188,7 @@ impl CacheLensApp {
         let mut app = Self {
             store,
             bind_addr,
+            custom_upstream,
             redact_prompts,
             proxy_status,
             proxy_generation,
@@ -195,6 +207,7 @@ impl CacheLensApp {
             turn_scroll: UniformListScrollHandle::new(),
             diff_scroll: ScrollHandle::new(),
             show_connection: false,
+            show_export: false,
             show_sessions: false,
             confirm_delete: false,
             keyboard_focus: None,
@@ -332,6 +345,7 @@ impl CacheLensApp {
 
     fn select_session(&mut self, sid: String, cx: &mut Context<Self>) {
         self.show_sessions = false;
+        self.show_export = false;
         self.confirm_delete = false;
         self.keyboard_focus = None;
         self.status_notice = None;
@@ -354,6 +368,7 @@ impl CacheLensApp {
                 self.selected_session_id = Some(id);
                 self.selected_turn_index = None;
                 self.show_sessions = false;
+                self.show_export = false;
                 self.confirm_delete = false;
                 self.status_notice = None;
                 self.active_tab = ActiveTab::Overview;
@@ -402,6 +417,7 @@ impl CacheLensApp {
             Ok(()) => {
                 self.selected_session_id = None;
                 self.selected_turn_index = None;
+                self.show_export = false;
                 self.confirm_delete = false;
                 self.last_fingerprint = None;
                 self.status_notice = Some(format!("Deleted {sid}"));
@@ -410,6 +426,84 @@ impl CacheLensApp {
             Err(err) => {
                 self.confirm_delete = false;
                 self.status_notice = Some(format!("Delete failed: {err}"));
+            }
+        }
+        cx.notify();
+    }
+
+    fn copy_export_report(&mut self, json: bool, cx: &mut Context<Self>) {
+        let Some(sid) = self.selected_session_id.clone() else {
+            return;
+        };
+        let rendered = if json {
+            export_session_json(&self.store, &sid)
+        } else {
+            export_session_markdown(&self.store, &sid)
+        };
+        match rendered {
+            Ok(text) => {
+                cx.write_to_clipboard(ClipboardItem::new_string(text));
+                self.show_export = false;
+                self.status_notice = Some(if json {
+                    "JSON report copied".into()
+                } else {
+                    "Markdown report copied".into()
+                });
+            }
+            Err(err) => {
+                self.status_notice = Some(format!("Export failed: {err}"));
+            }
+        }
+        cx.notify();
+    }
+
+    fn save_export_report(&mut self, json: bool, cx: &mut Context<Self>) {
+        let Some(sid) = self.selected_session_id.clone() else {
+            return;
+        };
+        let rendered = if json {
+            export_session_json(&self.store, &sid)
+        } else {
+            export_session_markdown(&self.store, &sid)
+        };
+        let text = match rendered {
+            Ok(t) => t,
+            Err(err) => {
+                self.status_notice = Some(format!("Export failed: {err}"));
+                cx.notify();
+                return;
+            }
+        };
+
+        let safe_id: String = sid
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        let ext = if json { "json" } else { "md" };
+        let filename = format!("{safe_id}.{ext}");
+        let export_dir = user_home_dir()
+            .map(|h| h.join(".cachelens").join("exports"))
+            .unwrap_or_else(|| PathBuf::from("cachelens-exports"));
+
+        if let Err(err) = std::fs::create_dir_all(&export_dir) {
+            self.status_notice = Some(format!("Export failed: {err}"));
+            cx.notify();
+            return;
+        }
+        let target_path = export_dir.join(&filename);
+        match std::fs::write(&target_path, text) {
+            Ok(()) => {
+                self.show_export = false;
+                self.status_notice = Some(format!("Saved {filename}"));
+            }
+            Err(err) => {
+                self.status_notice = Some(format!("Export failed: {err}"));
             }
         }
         cx.notify();
@@ -464,6 +558,8 @@ fn main() -> anyhow::Result<()> {
         let bind_addr = args.bind.clone();
         let config = ProxyConfig {
             bind_addr: bind_addr.clone(),
+            openrouter_upstream: args.openrouter_upstream.clone(),
+            custom_upstream: args.custom_upstream.clone(),
             db_path: db_path.clone(),
             max_session_usd: args.max_session_usd,
             redact_prompts: args.redact_prompts,
@@ -512,6 +608,7 @@ fn main() -> anyhow::Result<()> {
     }
 
     let bind_for_ui = args.bind;
+    let custom_upstream_for_ui = args.custom_upstream;
     let redact_prompts = args.redact_prompts;
     let watch_antigravity = args.watch_antigravity;
     let initial_tab = args.tab;
@@ -522,6 +619,7 @@ fn main() -> anyhow::Result<()> {
             let proxy_status = Arc::clone(&proxy_status);
             let proxy_generation = Arc::clone(&proxy_generation);
             let bind_for_ui = bind_for_ui.clone();
+            let custom_upstream_for_ui = custom_upstream_for_ui.clone();
 
             // Defer window creation by one tick so `gpui_ce_macos::did_finish_launching`
             // drops its `MacPlatformState` mutex guard before `open_window` re-acquires it.
@@ -542,6 +640,7 @@ fn main() -> anyhow::Result<()> {
                                 let app = CacheLensApp::new(
                                     store,
                                     bind_for_ui,
+                                    custom_upstream_for_ui,
                                     redact_prompts,
                                     watch_antigravity,
                                     initial_tab,

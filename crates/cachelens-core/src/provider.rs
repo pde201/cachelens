@@ -11,6 +11,8 @@ pub enum Provider {
     Anthropic,
     OpenAi,
     Gemini,
+    OpenRouter,
+    Custom,
     Antigravity,
     Unknown,
 }
@@ -21,6 +23,8 @@ impl Provider {
             Provider::Anthropic => "anthropic",
             Provider::OpenAi => "openai",
             Provider::Gemini => "gemini",
+            Provider::OpenRouter => "openrouter",
+            Provider::Custom => "custom",
             Provider::Antigravity => "antigravity",
             Provider::Unknown => "unknown",
         }
@@ -35,7 +39,11 @@ impl std::fmt::Display for Provider {
 
 /// Maps request URL path to upstream provider.
 pub fn detect_provider(path: &str) -> Provider {
-    if path.starts_with("/v1/messages") || path.starts_with("/v1/complete") {
+    if path == "/openrouter" || path.starts_with("/openrouter/") || path.starts_with("/api/v1/") {
+        Provider::OpenRouter
+    } else if path == "/custom" || path.starts_with("/custom/") {
+        Provider::Custom
+    } else if path.starts_with("/v1/messages") || path.starts_with("/v1/complete") {
         Provider::Anthropic
     } else if path.starts_with("/v1/chat/completions")
         || path.starts_with("/v1/responses")
@@ -54,6 +62,54 @@ pub fn detect_provider(path: &str) -> Provider {
     } else {
         Provider::Unknown
     }
+}
+
+/// Resolves mounted proxy prefixes (`/openrouter/...`, `/custom/...`) into the target [`Provider`]
+/// and rewritten upstream path+query string.
+pub fn resolve_route(path_and_query: &str) -> (Provider, String) {
+    let (path, query) = match path_and_query.split_once('?') {
+        Some((p, q)) => (p, Some(q)),
+        None => (path_and_query, None),
+    };
+    let with_query = |mut rewritten: String| {
+        if let Some(q) = query {
+            rewritten.push('?');
+            rewritten.push_str(q);
+        }
+        rewritten
+    };
+
+    if path == "/openrouter" || path.starts_with("/openrouter/") {
+        let stripped = path.strip_prefix("/openrouter").unwrap_or("");
+        let normalized = if stripped.is_empty() {
+            "/api/v1".to_string()
+        } else if stripped == "/v1" || stripped.starts_with("/v1/") {
+            format!("/api{stripped}")
+        } else if stripped.starts_with('/') {
+            stripped.to_string()
+        } else {
+            format!("/{stripped}")
+        };
+        return (Provider::OpenRouter, with_query(normalized));
+    }
+
+    if path.starts_with("/api/v1/") {
+        return (Provider::OpenRouter, path_and_query.to_string());
+    }
+
+    if path == "/custom" || path.starts_with("/custom/") {
+        let stripped = path.strip_prefix("/custom").unwrap_or("");
+        let normalized = if stripped.is_empty() {
+            "/".to_string()
+        } else if stripped.starts_with('/') {
+            stripped.to_string()
+        } else {
+            format!("/{stripped}")
+        };
+        return (Provider::Custom, with_query(normalized));
+    }
+
+    (detect_provider(path), path_and_query.to_string())
 }
 
 /// Extracts the Gemini model ID from paths like `/v1beta/models/gemini-2.5-pro:streamGenerateContent`.
@@ -112,9 +168,20 @@ pub fn parse_request_with_path(
     let mut segments = Vec::new();
     match provider {
         Provider::Anthropic => parse_anthropic_segments(&json, &mut segments),
-        Provider::OpenAi => parse_openai_segments(&json, &mut segments),
+        Provider::OpenAi | Provider::OpenRouter => parse_openai_segments(&json, &mut segments),
         Provider::Gemini => parse_gemini_segments(&json, &mut segments),
         Provider::Antigravity => {}
+        Provider::Custom => {
+            if path.starts_with("/v1/messages")
+                || (json.get("system").is_some()
+                    && json.get("max_tokens").is_some()
+                    && json.get("messages").is_some())
+            {
+                parse_anthropic_segments(&json, &mut segments);
+            } else {
+                parse_openai_segments(&json, &mut segments);
+            }
+        }
         Provider::Unknown => {
             if json.get("contents").is_some()
                 || json.get("systemInstruction").is_some()
@@ -488,9 +555,9 @@ pub fn parse_response_usage(
 
     let metrics = match provider {
         Provider::Anthropic => parse_anthropic_usage_obj(usage_val),
-        Provider::OpenAi => parse_openai_usage_obj(usage_val),
+        Provider::OpenAi | Provider::OpenRouter => parse_openai_usage_obj(usage_val),
         Provider::Gemini | Provider::Antigravity => parse_gemini_usage_obj(usage_val),
-        Provider::Unknown => {
+        Provider::Custom | Provider::Unknown => {
             if usage_val.get("cache_read_input_tokens").is_some()
                 || usage_val.get("cache_creation_input_tokens").is_some()
             {
@@ -556,20 +623,25 @@ fn parse_openai_usage_obj(u: &Value) -> UsageMetrics {
         .or_else(|| u.get("output_tokens"))
         .and_then(|v| v.as_u64())
         .unwrap_or(0);
-    let cached = u
+    let details = u
         .get("prompt_tokens_details")
-        .or_else(|| u.get("input_tokens_details"))
+        .or_else(|| u.get("input_tokens_details"));
+    let cached = details
         .and_then(|d| d.get("cached_tokens"))
         .and_then(|v| v.as_u64())
         .unwrap_or(0);
+    let cache_write = details
+        .and_then(|d| d.get("cache_write_tokens"))
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0);
 
-    // OpenAI prompt_tokens includes cached_tokens; split them cleanly.
-    let uncached_input = raw_prompt.saturating_sub(cached);
+    // OpenAI/OpenRouter prompt_tokens includes cached/cache_write tokens; split them cleanly.
+    let uncached_input = raw_prompt.saturating_sub(cached.saturating_add(cache_write));
     UsageMetrics {
         input_tokens: uncached_input,
         output_tokens,
         cache_read_tokens: cached,
-        cache_write_tokens: 0,
+        cache_write_tokens: cache_write,
     }
 }
 
@@ -637,10 +709,10 @@ impl SseUsageTap {
 
         match self.provider {
             Provider::Anthropic => self.process_anthropic_event(&json),
-            Provider::OpenAi => self.process_openai_event(&json),
+            Provider::OpenAi | Provider::OpenRouter => self.process_openai_event(&json),
             Provider::Gemini => self.process_gemini_event(&json),
             Provider::Antigravity => {}
-            Provider::Unknown => {
+            Provider::Custom | Provider::Unknown => {
                 if json.get("usageMetadata").is_some() || json.get("modelVersion").is_some() {
                     self.process_gemini_event(&json);
                 } else if json.get("type").and_then(|v| v.as_str()) == Some("message_start")
@@ -860,5 +932,53 @@ mod tests {
         assert_eq!(tap.usage.input_tokens, 1500);
         assert_eq!(tap.usage.cache_read_tokens, 8500);
         assert_eq!(tap.usage.output_tokens, 150);
+    }
+
+    #[test]
+    fn resolve_route_maps_openrouter_and_custom_prefixes() {
+        assert_eq!(
+            resolve_route("/openrouter/v1/chat/completions?foo=1"),
+            (
+                Provider::OpenRouter,
+                "/api/v1/chat/completions?foo=1".to_string()
+            )
+        );
+        assert_eq!(
+            resolve_route("/api/v1/chat/completions"),
+            (Provider::OpenRouter, "/api/v1/chat/completions".to_string())
+        );
+        assert_eq!(
+            resolve_route("/custom/v1/chat/completions?bar=2"),
+            (Provider::Custom, "/v1/chat/completions?bar=2".to_string())
+        );
+        assert_eq!(
+            resolve_route("/custom"),
+            (Provider::Custom, "/".to_string())
+        );
+        assert_eq!(
+            resolve_route("/v1/messages"),
+            (Provider::Anthropic, "/v1/messages".to_string())
+        );
+    }
+
+    #[test]
+    fn openrouter_usage_extracts_cached_and_cache_write_tokens() {
+        let body = br#"{
+            "model": "anthropic/claude-sonnet-4:nitro",
+            "usage": {
+                "prompt_tokens": 12000,
+                "completion_tokens": 300,
+                "prompt_tokens_details": {
+                    "cached_tokens": 6000,
+                    "cache_write_tokens": 4000
+                }
+            }
+        }"#;
+        let (model, usage) = parse_response_usage(Provider::OpenRouter, body).unwrap();
+        assert_eq!(model.as_deref(), Some("anthropic/claude-sonnet-4:nitro"));
+        assert_eq!(usage.input_tokens, 2000);
+        assert_eq!(usage.cache_read_tokens, 6000);
+        assert_eq!(usage.cache_write_tokens, 4000);
+        assert_eq!(usage.output_tokens, 300);
     }
 }

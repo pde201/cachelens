@@ -255,6 +255,21 @@ const PRICING_TABLE: &[ModelPricing] = &[
         cache_read_per_mtok: 0.025,
         cache_write_per_mtok: 0.10,
     },
+    // DeepSeek (direct or via OpenRouter `deepseek/...`)
+    ModelPricing {
+        model_pattern: "deepseek-reasoner",
+        input_per_mtok: 0.55,
+        output_per_mtok: 2.19,
+        cache_read_per_mtok: 0.14,
+        cache_write_per_mtok: 0.55,
+    },
+    ModelPricing {
+        model_pattern: "deepseek-chat",
+        input_per_mtok: 0.27,
+        output_per_mtok: 1.10,
+        cache_read_per_mtok: 0.07,
+        cache_write_per_mtok: 0.27,
+    },
 ];
 
 const FALLBACK_PRICING: ModelPricing = ModelPricing {
@@ -327,6 +342,7 @@ fn normalize_model_name(model: &str) -> &str {
         .strip_prefix("anthropic/")
         .or_else(|| trimmed.strip_prefix("openai/"))
         .or_else(|| trimmed.strip_prefix("google/"))
+        .or_else(|| trimmed.strip_prefix("deepseek/"))
         .or_else(|| trimmed.strip_prefix("models/"))
         .unwrap_or(trimmed)
 }
@@ -528,5 +544,20 @@ mod tests {
 
         let flash = lookup_pricing("gemini-2.5-flash");
         assert_eq!(flash.model_pattern, "gemini-2.5-flash");
+    }
+
+    #[test]
+    fn openrouter_prefixed_and_deepseek_models_resolve_without_fallback() {
+        let (sonnet, sonnet_fb) = lookup_pricing_status("anthropic/claude-sonnet-4:nitro");
+        assert!(!sonnet_fb);
+        assert_eq!(sonnet.model_pattern, "claude-sonnet-4");
+
+        let (mini, mini_fb) = lookup_pricing_status("openai/gpt-4o-mini");
+        assert!(!mini_fb);
+        assert_eq!(mini.model_pattern, "gpt-4o-mini");
+
+        let (ds, ds_fb) = lookup_pricing_status("deepseek/deepseek-chat");
+        assert!(!ds_fb);
+        assert_eq!(ds.model_pattern, "deepseek-chat");
     }
 }

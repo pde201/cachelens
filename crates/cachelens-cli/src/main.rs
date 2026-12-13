@@ -2,11 +2,11 @@ use std::path::PathBuf;
 
 use anyhow::{bail, Result};
 use cachelens_core::{
-    default_antigravity_brain_dir, default_db_path, import_antigravity_transcript, run_proxy,
-    seed_demo_session, simulate_what_if, sync_antigravity_dir, ProxyConfig, Store, TurnEvent,
-    UsageMetrics,
+    default_antigravity_brain_dir, default_db_path, export_session_json, export_session_markdown,
+    import_antigravity_transcript, run_proxy, seed_demo_session, simulate_what_if,
+    sync_antigravity_dir, ProxyConfig, Store, TurnEvent, UsageMetrics,
 };
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
 use tokio::sync::broadcast;
 
 #[derive(Parser, Debug)]
@@ -18,6 +18,13 @@ use tokio::sync::broadcast;
 struct Cli {
     #[command(subcommand)]
     command: Commands,
+}
+
+#[derive(ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
+enum ExportFormat {
+    #[value(name = "markdown", alias = "md")]
+    Markdown,
+    Json,
 }
 
 #[derive(Subcommand, Debug)]
@@ -34,6 +41,10 @@ enum Commands {
         openai_upstream: String,
         #[arg(long, default_value = "https://generativelanguage.googleapis.com")]
         gemini_upstream: String,
+        #[arg(long, default_value = "https://openrouter.ai")]
+        openrouter_upstream: String,
+        #[arg(long)]
+        custom_upstream: Option<String>,
         #[arg(long)]
         max_session_usd: Option<f64>,
         #[arg(long)]
@@ -81,6 +92,17 @@ enum Commands {
         #[arg(long)]
         db: Option<PathBuf>,
     },
+    /// Export a session report as Markdown or JSON (stdout or --output file).
+    Export {
+        #[arg(long)]
+        session: Option<String>,
+        #[arg(long, value_enum, default_value_t = ExportFormat::Markdown)]
+        format: ExportFormat,
+        #[arg(short = 'o', long)]
+        output: Option<PathBuf>,
+        #[arg(long)]
+        db: Option<PathBuf>,
+    },
     /// Import Antigravity local transcript.jsonl sessions into CacheLens SQLite.
     ImportAntigravity {
         /// Optional path to a specific transcript.jsonl or brain directory.
@@ -114,6 +136,8 @@ async fn main() -> Result<()> {
             anthropic_upstream,
             openai_upstream,
             gemini_upstream,
+            openrouter_upstream,
+            custom_upstream,
             max_session_usd,
             max_turns,
             session,
@@ -125,6 +149,8 @@ async fn main() -> Result<()> {
                 anthropic_upstream,
                 openai_upstream,
                 gemini_upstream,
+                openrouter_upstream,
+                custom_upstream,
                 db_path: db_path.clone(),
                 max_session_usd,
                 max_session_turns: max_turns,
@@ -178,6 +204,33 @@ async fn main() -> Result<()> {
                 println!("Deleted session '{sid}'.");
             } else {
                 bail!("Specify either --session <ID> or --all.");
+            }
+        }
+        Commands::Export {
+            session,
+            format,
+            output,
+            db,
+        } => {
+            let store = Store::open(&db.unwrap_or_else(default_db_path))?;
+            let sid = resolve_session(&store, session)?;
+            let content = match format {
+                ExportFormat::Markdown => export_session_markdown(&store, &sid)?,
+                ExportFormat::Json => export_session_json(&store, &sid)?,
+            };
+            if let Some(path) = output {
+                if let Some(parent) = path.parent() {
+                    if !parent.as_os_str().is_empty() {
+                        std::fs::create_dir_all(parent)?;
+                    }
+                }
+                std::fs::write(&path, &content)?;
+                println!("Exported session '{sid}' to {}", path.display());
+            } else {
+                print!("{content}");
+                if !content.ends_with('\n') {
+                    println!();
+                }
             }
         }
         Commands::ImportAntigravity {
@@ -252,6 +305,16 @@ fn print_proxy_banner(config: &ProxyConfig) {
     println!("    ANTHROPIC_BASE_URL=http://{} claude", config.bind_addr);
     println!("    OPENAI_BASE_URL=http://{}/v1 codex", config.bind_addr);
     println!("    GEMINI_API_BASE_URL=http://{} gemini", config.bind_addr);
+    println!(
+        "    OPENAI_BASE_URL=http://{}/openrouter/v1 ...  (-> {})",
+        config.bind_addr, config.openrouter_upstream
+    );
+    if let Some(custom) = &config.custom_upstream {
+        println!(
+            "    OPENAI_BASE_URL=http://{}/custom/v1 ...      (-> {})",
+            config.bind_addr, custom
+        );
+    }
     println!("==================================================================");
     println!("Waiting for turns (Ctrl+C to stop)...\n");
 }

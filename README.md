@@ -86,7 +86,8 @@ Use **↑ / ↓** to select a turn and inspect its prompt composition. **Return*
 selected prefix change and **Escape** returns to Turns. **← / →** (or **⌘1 / ⌘2 / ⌘3** on
 macOS, **Ctrl+1 / Ctrl+2 / Ctrl+3** on Linux/Windows) switches between Turns, Diffs and What-if.
 **Tab / Shift+Tab** cycles keyboard targets. Use **Connection settings** in the sidebar to copy a
-provider's base URL assignment, or **Delete session** to remove local trace data.
+provider's base URL assignment, **Export report** to copy or save Markdown/JSON reports, or
+**Delete session** to remove local trace data.
 
 The **Read %** column shows the share of prompt tokens served from cache. **Prefix**
 shows changes detected between requests. In the demo, turn 3 reads 4,500 cached tokens
@@ -110,6 +111,12 @@ cargo run -p cachelens-cli -- proxy --redact-prompts
 ANTHROPIC_BASE_URL=http://127.0.0.1:8787 claude
 OPENAI_BASE_URL=http://127.0.0.1:8787/v1 codex
 GEMINI_API_BASE_URL=http://127.0.0.1:8787 gemini
+OPENAI_BASE_URL=http://127.0.0.1:8787/openrouter/v1 <agent>
+
+# Custom OpenAI/Anthropic-compatible upstream (Ollama, vLLM, LiteLLM, etc.)
+cachelens proxy --custom-upstream http://127.0.0.1:11434
+OPENAI_BASE_URL=http://127.0.0.1:8787/custom/v1 <agent>
+# Or override upstream per-request via HTTP header: x-cachelens-upstream: https://your-endpoint.example
 ```
 
 ```powershell
@@ -117,6 +124,7 @@ GEMINI_API_BASE_URL=http://127.0.0.1:8787 gemini
 $env:ANTHROPIC_BASE_URL="http://127.0.0.1:8787"; claude
 $env:OPENAI_BASE_URL="http://127.0.0.1:8787/v1"; codex
 $env:GEMINI_API_BASE_URL="http://127.0.0.1:8787"; gemini
+$env:OPENAI_BASE_URL="http://127.0.0.1:8787/openrouter/v1"
 ```
 
 ### 4b. Or import / watch local Antigravity sessions
@@ -126,12 +134,14 @@ cargo run -p cachelens-cli -- import-antigravity
 cargo run -p cachelens-app -- --watch-antigravity
 ```
 
-### 5. Inspect recorded sessions via CLI
+### 5. Inspect & export recorded sessions via CLI
 ```bash
 cargo run -p cachelens-cli -- sessions
 cargo run -p cachelens-cli -- report
 cargo run -p cachelens-cli -- diff
 cargo run -p cachelens-cli -- whatif
+cargo run -p cachelens-cli -- export --format markdown --output session-report.md
+cargo run -p cachelens-cli -- export --format json --output session-report.json
 cargo run -p cachelens-cli -- delete --session <SESSION_ID>   # or --all
 ```
 
